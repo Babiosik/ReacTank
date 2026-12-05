@@ -1,0 +1,9 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+# Install scripts allowed to run (pnpm blocks the rest). esbuild only checks
+# its platform binary; msgpackr-extract (Colyseus) has a pure-JS fallback.
+allowBuilds:
+  esbuild: true
+  msgpackr-extract: false

@@ -1,0 +1,10 @@
+# Paths that never go to the public portfolio repo (`pnpm publish:public`).
+# gitignore syntax: `dir/` = a directory anywhere, `/x` or `a/b` = from the repo root, `*`, `**`, `!` re-includes.
+# Markdown files can also hide sections: <!-- private:start --> ... <!-- private:end -->.
+
+ideas/
+notes/
+*.local.md
+
+# Deploy runs only from the private repo: deploy workflows stay out of the public one.
+.github/workflows/deploy*.yml

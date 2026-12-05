@@ -1,0 +1,603 @@
+/*
+ * Lobby / garage UI. Low-poly look: flat slate panels with cut corners, one
+ * yellow accent, team colours. The root is transparent: the WebGL canvas
+ * behind it is cleared to --bg and the garage preview draws into its box.
+ */
+.lobby-root {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+}
+
+.ui {
+  --bg: #141a21;
+  --panel: #1f2832;
+  --panel-2: #283442;
+  --line: rgba(255, 255, 255, 0.09);
+  --text: #eef1ec;
+  --muted: #9aa6b2;
+  --cut: 12px;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.ui h2,
+.ui h3 {
+  margin: 0;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.ui h3 {
+  font-size: 13px;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+
+.lobby {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 18px 18px;
+  box-sizing: border-box;
+  max-width: 1280px;
+  margin: 0 auto;
+}
+
+.lobby-head {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.logo {
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.logo span {
+  color: var(--accent, #ffd84a);
+}
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  margin-right: auto;
+}
+
+.tabs button {
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--muted);
+  background: var(--panel);
+  border: 0;
+  padding: 9px 22px;
+  cursor: pointer;
+  clip-path: polygon(var(--cut) 0, 100% 0, calc(100% - var(--cut)) 100%, 0 100%);
+}
+
+.tabs button.active {
+  color: #1a1d22;
+  background: var(--accent, #ffd84a);
+}
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  padding: 14px 16px;
+  clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, var(--cut) 100%, 0 calc(100% - var(--cut)));
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.panel-head h2 {
+  margin-right: auto;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  flex: 1;
+}
+
+.field.inline {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  font-size: 13px;
+}
+
+.ui input,
+.ui select {
+  font: inherit;
+  font-size: 14px;
+  color: var(--text);
+  background: #121820;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 6px 8px;
+}
+
+.ui input:focus,
+.ui select:focus {
+  outline: 2px solid var(--accent, #ffd84a);
+  outline-offset: -1px;
+}
+
+.ui input[type='number'] {
+  width: 70px;
+}
+
+.btn {
+  font: inherit;
+  font-weight: 700;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  padding: 7px 16px;
+  cursor: pointer;
+  clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%);
+}
+
+.btn:hover:not(:disabled) {
+  background: #34445a;
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.btn.primary {
+  color: #1a1d22;
+  background: var(--accent, #ffd84a);
+}
+
+.btn.primary:hover:not(:disabled) {
+  background: #ffe47a;
+}
+
+.btn.ghost {
+  background: transparent;
+}
+
+.notice {
+  padding: 8px 12px;
+  border-radius: 4px;
+  background: var(--panel-2);
+}
+
+.notice.error {
+  background: #4a2323;
+  border: 1px solid #7a3434;
+  cursor: pointer;
+}
+
+.server-status {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.server-status::before {
+  content: '●';
+  margin-right: 6px;
+}
+
+.server-status.online::before {
+  color: #5fd068;
+}
+
+.server-status.connecting::before {
+  color: var(--accent, #ffd84a);
+}
+
+.server-status.offline::before {
+  color: #e05a4e;
+}
+
+.empty {
+  padding: 30px 10px;
+  text-align: center;
+  color: var(--muted);
+}
+
+table.list {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+table.list th {
+  text-align: left;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  padding: 4px 8px;
+}
+
+table.list td {
+  padding: 8px;
+  border-top: 1px solid var(--line);
+}
+
+table.list td.name {
+  font-weight: 700;
+}
+
+table.list td.score b {
+  font-size: 16px;
+}
+
+table.list small {
+  color: var(--muted);
+}
+
+table.list tr:hover td {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+/* garage: the side columns carry the background, the preview box stays clear for the canvas */
+.lobby .panel:has(> .garage) {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  clip-path: none;
+}
+
+.garage {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(300px, 1.6fr) minmax(240px, 1fr);
+  gap: 12px;
+  min-height: 420px;
+}
+
+.garage-col {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  padding: 14px;
+  clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, var(--cut) 100%, 0 calc(100% - var(--cut)));
+}
+
+.garage-center {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.garage-preview {
+  flex: 1;
+  min-height: 300px;
+  border: 1px solid var(--line);
+}
+
+.garage-name {
+  text-align: center;
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.garage-note {
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.pick-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.pick-list.grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.pick {
+  font: inherit;
+  text-align: left;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid transparent;
+  padding: 8px 10px;
+  cursor: pointer;
+}
+
+.pick:hover {
+  border-color: var(--line);
+}
+
+.pick.active {
+  border-color: var(--accent, #ffd84a);
+  background: #3a3a28;
+  font-weight: 700;
+}
+
+.stats {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.stat {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  row-gap: 3px;
+  font-size: 13px;
+}
+
+.stat-label {
+  color: var(--muted);
+}
+
+.stat-value {
+  font-weight: 700;
+}
+
+.stat-bar {
+  grid-column: 1 / -1;
+  height: 5px;
+  background: #121820;
+}
+
+.stat-bar > div {
+  height: 100%;
+  background: var(--accent, #ffd84a);
+  transform-origin: left;
+}
+
+.weapon-title {
+  margin-top: 12px;
+  font-weight: 600;
+}
+
+.weapon-desc {
+  margin: 2px 0 8px;
+  font-size: 12px;
+  font-style: italic;
+  color: var(--muted);
+}
+
+.traits {
+  margin: 12px 0 0;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* modals */
+.modal-back,
+.busy-overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 11, 15, 0.6);
+  z-index: 10;
+}
+
+.busy-overlay {
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.modal.create {
+  width: min(560px, 94vw);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.row {
+  display: flex;
+  gap: 12px;
+}
+
+fieldset.goal {
+  border: 1px solid var(--line);
+  padding: 8px 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+fieldset.goal legend {
+  color: var(--muted);
+  font-size: 12px;
+  padding: 0 4px;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.check input[type='number'] {
+  margin-left: auto;
+}
+
+.check.toggle {
+  padding: 8px 10px;
+  background: var(--panel-2);
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+/* mid-battle garage modal */
+.garage-modal {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 11, 15, 0.5);
+  text-shadow: none;
+}
+
+.garage-modal > .panel {
+  width: min(1100px, 96vw);
+  background: transparent;
+  border: 0;
+  padding: 0;
+  clip-path: none;
+}
+
+.garage-modal .panel-head {
+  background: var(--panel);
+  padding: 8px 14px;
+}
+
+@media (max-width: 900px) {
+  .garage {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* account (lobby header) */
+.account {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.account-name {
+  font-weight: 600;
+}
+
+.btn.small {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.modal.login {
+  width: min(380px, 94vw);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.lobby .muted {
+  color: var(--muted);
+}
+
+/* Settings panel (lobby header button and Esc → Налаштування in battle). */
+.modal.settings {
+  width: min(620px, 94vw);
+  max-height: 90vh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.modal.settings .panel-head {
+  margin-bottom: 0;
+}
+
+.set-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 260px;
+}
+
+.set-row {
+  display: grid;
+  grid-template-columns: 170px 1fr 52px;
+  align-items: center;
+  gap: 12px;
+}
+
+.set-row select {
+  grid-column: 2 / 4;
+}
+
+.set-row input[type='range']:disabled {
+  opacity: 0.4;
+}
+
+.set-val {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.small {
+  font-size: 12px;
+  margin: 0;
+}
+
+.schemes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.scheme {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 10px;
+  padding: 8px 10px;
+  background: var(--panel-2);
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+
+.scheme.active {
+  border-color: var(--accent, #ffd84a);
+}
+
+.scheme input {
+  grid-row: span 2;
+}
+
+.scheme-name {
+  font-weight: 700;
+}
+
+.scheme-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.scheme-keys b {
+  color: var(--text);
+}
+
+@media (max-width: 560px) {
+  .set-row {
+    grid-template-columns: 1fr 52px;
+  }
+  .set-row > span {
+    grid-column: 1 / 3;
+  }
+  .set-row select {
+    grid-column: 1 / 3;
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "game",
+      "runtimeExecutable": "corepack",
+      "runtimeArgs": ["pnpm", "--filter", "@tanks/game", "dev"],
+      "port": 5173
+    },
+    {
+      "name": "server",
+      "runtimeExecutable": "corepack",
+      "runtimeArgs": ["pnpm", "--filter", "@tanks/server", "dev"],
+      "port": 2567
+    },
+    {
+      "name": "admin",
+      "runtimeExecutable": "corepack",
+      "runtimeArgs": ["pnpm", "--filter", "@tanks/admin", "dev"],
+      "port": 3000
+    },
+    {
+      "name": "netsim",
+      "runtimeExecutable": "corepack",
+      "runtimeArgs": ["pnpm", "--filter", "@tanks/server", "netsim", "--latency", "75", "--jitter", "25", "--loss", "5"],
+      "port": 2568
+    }
+  ]
+}

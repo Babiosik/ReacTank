@@ -1,0 +1,23 @@
+{
+  "name": "tanks-monorepo",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.25.1",
+  "scripts": {
+    "dev": "pnpm --filter @tanks/game dev",
+    "dev:server": "pnpm --filter @tanks/server dev",
+    "dev:admin": "pnpm --filter @tanks/admin dev",
+    "dev:all": "node scripts/dev-all.mjs",
+    "netsim": "pnpm --filter @tanks/server netsim",
+    "build": "pnpm --filter @tanks/game build",
+    "build:server": "pnpm --filter @tanks/server build",
+    "build:all": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test && pnpm test:scripts",
+    "test:scripts": "node --test scripts/public-release.test.mjs",
+    "publish:public": "node scripts/publish-public.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  }
+}
