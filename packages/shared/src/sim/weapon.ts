@@ -1,15 +1,17 @@
 import type { WeaponConfig } from '../config';
-import { applyOnHit } from './combat';
+import { applyOnHit, impulseHit } from './combat';
+import { barrelPose, createBarrelPose, pushTank } from './physics';
 import { emitEvent } from './events';
 import { allocProjectile, moveProjectile } from './projectile';
 import { aimShot, createShotAim } from './autoaim';
 import { rayTankBox } from './box';
-import { groundHeight } from '../map';
+import { hugGroundHeight } from '../map';
 import { createRayHit, raycastTerrain, terrainLineClear } from './raycast';
 import { EventType, type TankState, type World } from './types';
 
 const hit = createRayHit();
 const aim = createShotAim();
+const pose = createBarrelPose();
 // Scratch buffers for hitscan piercing (no per-shot allocation).
 const pierceIdx: number[] = [];
 const pierceT: number[] = [];
@@ -18,6 +20,7 @@ const pierceT: number[] = [];
 export function updateWeapon(world: World, tank: TankState, weapon: WeaponConfig, dt: number): void {
   const dtMs = dt * 1000;
   if (tank.reloadMs > 0) tank.reloadMs -= dtMs;
+  const shots = world.shotSeq;
 
   switch (weapon.fire) {
     case 'projectile':
@@ -35,6 +38,8 @@ export function updateWeapon(world: World, tank: TankState, weapon: WeaponConfig
       updateContinuous(world, tank, weapon, dt);
       break;
   }
+  // The first shot (or stream) ends spawn protection.
+  if (tank.protectMs > 0 && (world.shotSeq !== shots || tank.firing)) tank.protectMs = 0;
 }
 
 /** Resets per-weapon state, e.g. on respawn or loadout change. */
@@ -56,9 +61,11 @@ function fireProjectile(world: World, tank: TankState, weapon: WeaponConfig): vo
   const p = allocProjectile(world);
   if (!p) return;
 
-  const a = tank.angle + tank.turretAngle;
-  const tx = Math.cos(a);
-  const ty = Math.sin(a);
+  // Shots leave along the real barrel: terrain tilt + sway + turret.
+  barrelPose(tank, pose);
+  const a = pose.angle;
+  const tx = pose.dx;
+  const ty = pose.dy;
 
   const barrels = weapon.barrels ?? 1;
   let lateral = 0;
@@ -68,12 +75,12 @@ function fireProjectile(world: World, tank: TankState, weapon: WeaponConfig): vo
     tank.barrelIndex = (tank.barrelIndex + 1) % barrels;
   }
   // Right-hand perpendicular of the turret direction (tx, ty) is (-ty, tx).
-  const ox = tank.x - ty * lateral;
-  const oy = tank.y + tx * lateral;
-  const oz = tank.z + tank.muzzleHeight;
+  const ox = pose.ox - ty * lateral;
+  const oy = pose.oy + tx * lateral;
+  const oz = pose.oz;
   const speed = weapon.projectileSpeed ?? 50;
   const reach = weapon.range + weapon.muzzleLength;
-  aimShot(world, tank, weapon, ox, oy, oz, a, reach, aim);
+  aimShot(world, tank, weapon, ox, oy, oz, a, reach, aim, pose.pitch);
   const { dx, dy, slope } = aim;
   // Terrain-hugging shells fly straight only when aimed at someone.
   const hug = (weapon.groundHug ?? 0) > 0 && aim.targetId < 0 ? weapon.groundHug! : 0;
@@ -81,7 +88,7 @@ function fireProjectile(world: World, tank: TankState, weapon: WeaponConfig): vo
   p.active = true;
   p.x = ox;
   p.y = oy;
-  p.z = hug > 0 ? groundHeight(world.map, ox, oy) + hug : oz;
+  p.z = hug > 0 ? hugGroundHeight(world.map, ox, oy, tank.z) + hug : oz;
   p.slope = hug > 0 ? 0 : slope;
   p.hug = hug;
   p.vx = dx * speed;
@@ -89,6 +96,7 @@ function fireProjectile(world: World, tank: TankState, weapon: WeaponConfig): vo
   p.ownerId = tank.id;
   p.ownerTeam = tank.team;
   p.weaponId = weapon.id;
+  p.weaponLevel = tank.weaponLevel;
   p.bouncesLeft = weapon.bounces ?? 0;
   p.distLeft = reach;
   p.shot = beginShot(world, tank);
@@ -111,6 +119,7 @@ function fireProjectile(world: World, tank: TankState, weapon: WeaponConfig): vo
   p.prevX = p.x;
   p.prevY = p.y;
   p.prevZ = p.z;
+  pushTank(tank, -tx, -ty, weapon.recoil ?? 0);
 }
 
 // ------------------------------------------------------------------- hitscan
@@ -142,16 +151,25 @@ function beginShot(world: World, tank: TankState): number {
   return ++world.shotSeq;
 }
 
+/**
+ * Fires along the barrel as it is at this very tick (a charged shot takes
+ * the barrel pose at the end of the charge, not at its start).
+ */
 export function fireHitscan(world: World, tank: TankState, weapon: WeaponConfig): void {
-  const a = tank.angle + tank.turretAngle;
+  barrelPose(tank, pose);
+  const a = pose.angle;
   const maxDist = weapon.range + weapon.muzzleLength;
-  const oz = tank.z + tank.muzzleHeight;
+  const ox = pose.ox;
+  const oy = pose.oy;
+  const oz = pose.oz;
+  const bdx = pose.dx;
+  const bdy = pose.dy;
   // Server lag compensation: aim and hit-test against the targets as the shooter saw them.
   const lagComp = world.lagComp;
   if (lagComp) lagComp.begin(world, tank);
-  aimShot(world, tank, weapon, tank.x, tank.y, oz, a, maxDist, aim);
+  aimShot(world, tank, weapon, ox, oy, oz, a, maxDist, aim, pose.pitch);
   const { dx, dy, slope } = aim;
-  const wallDist = raycastTerrain(world.map, tank.x, tank.y, oz, dx, dy, slope, maxDist, hit) ? hit.dist : maxDist;
+  const wallDist = raycastTerrain(world.map, ox, oy, oz, dx, dy, slope, maxDist, hit) ? hit.dist : maxDist;
 
   // Collect enemies along the ray, nearest first.
   pierceIdx.length = 0;
@@ -159,7 +177,7 @@ export function fireHitscan(world: World, tank: TankState, weapon: WeaponConfig)
   for (let i = 0; i < world.tanks.length; i++) {
     const t = world.tanks[i]!;
     if (!t.alive || t.id === tank.id || t.team === tank.team) continue;
-    const tt = rayTankBox(tank.x, tank.y, oz, dx, dy, slope, t, 0);
+    const tt = rayTankBox(ox, oy, oz, dx, dy, slope, t, 0);
     if (tt < 0 || tt > wallDist) continue;
     let j = pierceT.length;
     pierceIdx.push(i);
@@ -179,7 +197,9 @@ export function fireHitscan(world: World, tank: TankState, weapon: WeaponConfig)
   const falloff = weapon.pierceFalloff ?? 1;
   world.activeShot = beginShot(world, tank);
   for (let k = 0; k < pierceIdx.length; k++) {
-    applyOnHit(world, world.tanks[pierceIdx[k]!]!, tank.id, tank.team, weapon, scale);
+    const target = world.tanks[pierceIdx[k]!]!;
+    applyOnHit(world, target, tank.id, tank.team, weapon, scale);
+    impulseHit(world, target, tank.id, tank.team, weapon, dx, dy, scale);
     if (!weapon.pierce) {
       endDist = pierceT[k]!;
       break;
@@ -191,8 +211,8 @@ export function fireHitscan(world: World, tank: TankState, weapon: WeaponConfig)
   const e = emitEvent(
     world,
     EventType.Pierce,
-    tank.x + Math.cos(a) * weapon.muzzleLength,
-    tank.y + Math.sin(a) * weapon.muzzleLength,
+    ox + bdx * weapon.muzzleLength,
+    oy + bdy * weapon.muzzleLength,
     -1,
     tank.id,
     a,
@@ -200,10 +220,11 @@ export function fireHitscan(world: World, tank: TankState, weapon: WeaponConfig)
     oz + slope * weapon.muzzleLength,
   );
   if (e) {
-    e.x2 = tank.x + dx * endDist;
-    e.y2 = tank.y + dy * endDist;
+    e.x2 = ox + dx * endDist;
+    e.y2 = oy + dy * endDist;
     e.z2 = oz + slope * endDist;
   }
+  pushTank(tank, -bdx, -bdy, weapon.recoil ?? 0);
 }
 
 // ---------------------------------------------------------------- continuous
@@ -219,8 +240,9 @@ function updateContinuous(world: World, tank: TankState, weapon: WeaponConfig, d
     tank.beamTargetId = -1;
     return;
   }
+  barrelPose(tank, pose);
   if (!wasFiring) {
-    emitEvent(world, EventType.Fire, tank.x, tank.y, -1, tank.id, tank.angle + tank.turretAngle, weapon.id, tank.z + tank.muzzleHeight);
+    emitEvent(world, EventType.Fire, tank.x, tank.y, -1, tank.id, pose.angle, weapon.id, pose.oz);
   }
 
   tank.energy -= (weapon.energyDrain ?? 20) * dt;
@@ -240,19 +262,25 @@ function streamTargetZ(to: TankState, oz: number): number {
 }
 
 /**
- * True if `to` is within the stream's vertical tolerance and nothing in the
- * terrain blocks the line from the muzzle to it.
+ * True if `to` is within the stream's vertical tolerance (measured from the
+ * barrel's elevation, `pose`) and nothing in the terrain blocks the line from
+ * the muzzle to it.
  */
 function streamReaches(world: World, from: TankState, to: TankState, weapon: WeaponConfig, dist: number): boolean {
-  const oz = from.z + from.muzzleHeight;
-  const tz = streamTargetZ(to, oz);
+  const oz = pose.oz;
+  const tz = streamTargetZ(to, oz + pose.slope * Math.max(dist - to.radius, 0));
   const half = (weapon.coneAngle ?? 0) / 2;
-  const pitch = Math.atan2(tz - oz, Math.max(dist - to.radius, 0.1));
+  const pitch = Math.atan2(tz - oz, Math.max(dist - to.radius, 0.1)) - pose.pitch;
   const vTol = Math.max(pitch >= 0 ? (weapon.autoAimPitch ?? 0) : (weapon.autoAimPitchDown ?? weapon.autoAimPitch ?? 0), half);
   if (Math.abs(pitch) > vTol) return false;
   if (dist < 1e-6) return true;
   const k = Math.max(0, dist - to.radius) / dist;
-  return terrainLineClear(world.map, from.x, from.y, oz, from.x + (to.x - from.x) * k, from.y + (to.y - from.y) * k, tz, hit);
+  return terrainLineClear(world.map, pose.ox, pose.oy, oz, from.x + (to.x - from.x) * k, from.y + (to.y - from.y) * k, tz, hit);
+}
+
+/** Continuous weapons push enemies in contact away from the shooter (impulse per second). */
+function streamPush(world: World, tank: TankState, t: TankState, weapon: WeaponConfig, dt: number): void {
+  if ((weapon.impulse ?? 0) > 0) impulseHit(world, t, tank.id, tank.team, weapon, t.x - tank.x, t.y - tank.y, dt);
 }
 
 /**
@@ -278,6 +306,7 @@ function coneAttack(world: World, tank: TankState, weapon: WeaponConfig, dt: num
     if (aimOffset(tank, t, dist) > half) continue;
     if (!streamReaches(world, tank, t, weapon, dist)) continue;
     applyOnHit(world, t, tank.id, tank.team, weapon, dt, true);
+    streamPush(world, tank, t, weapon, dt);
   }
 }
 
@@ -324,14 +353,12 @@ function beamAttack(world: World, tank: TankState, weapon: WeaponConfig, dt: num
     tank.beamEndX = target.x;
     tank.beamEndY = target.y;
     applyOnHit(world, target, tank.id, tank.team, weapon, dt, true);
+    streamPush(world, tank, target, weapon, dt);
   } else {
     tank.beamTargetId = -1;
-    const a = tank.angle + tank.turretAngle;
-    const dx = Math.cos(a);
-    const dy = Math.sin(a);
-    const d = raycastTerrain(world.map, tank.x, tank.y, tank.z + tank.muzzleHeight, dx, dy, 0, reach, hit) ? hit.dist : reach;
-    tank.beamEndX = tank.x + dx * d;
-    tank.beamEndY = tank.y + dy * d;
+    const d = raycastTerrain(world.map, pose.ox, pose.oy, pose.oz, pose.dx, pose.dy, pose.slope, reach, hit) ? hit.dist : reach;
+    tank.beamEndX = pose.ox + pose.dx * d;
+    tank.beamEndY = pose.oy + pose.dy * d;
   }
 }
 

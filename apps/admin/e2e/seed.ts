@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { addBot, createDefaultConfig, defaultMatchSettings, type GameConfig, Match, MatchPhase, toMatchRecord } from '@tanks/shared';
+import { addBot, createDefaultConfig, resolveBotSkill, defaultMatchSettings, type GameConfig, Match, MatchPhase, toMatchRecord } from '@tanks/shared';
 import { prepareDb } from '../src/db/client';
 import { recordMatch } from '../src/lib/matches';
 import { checkCredentials, createUser, seedAdmin } from '../src/lib/users';
@@ -42,7 +42,7 @@ export async function seedDemo(): Promise<void> {
   {
     const m = new Match({ settings: defaultMatchSettings({ name: 'Старий бій', mapId: 'sandbox', killLimit: 3 }), seed: 999, config: versions[0]!.config, configVersion: 1 });
     m.join('a', { name: admin.name, accountId: admin.id, weaponId: 'kotyhoroshko' });
-    for (const p of m.players.values()) addBot(m.bots, p.tank, versions[0]!.config.botProfiles.hard!);
+    for (const p of m.players.values()) addBot(m.bots, p.tank, resolveBotSkill(versions[0]!.config, 32));
     while (m.state.phase === MatchPhase.Playing) m.step();
     const rec = toMatchRecord('demo:legacy', 'demo-legacy', t0 - 3600_000, m.result!);
     rec.result.participants = rec.result.participants.map(({ score: _, ...p }) => p);
@@ -51,19 +51,19 @@ export async function seedDemo(): Promise<void> {
   for (const v of versions) {
     for (let i = 0; i < 4; i++, n++) {
       const m = new Match({
-        settings: defaultMatchSettings({ name: n % 2 ? 'Вечірній' : 'Тренування', mapId: 'sandbox', killLimit: 8, timeLimitMs: 5 * 60_000, botDifficulty: n % 3 ? 'normal' : 'hard' }),
+        settings: defaultMatchSettings({ name: n % 2 ? 'Вечірній' : 'Тренування', mapId: 'sandbox', killLimit: 8, timeLimitMs: 5 * 60_000 }),
         seed: 1000 + n,
         config: v.config,
         configVersion: v.id,
       });
-      m.join('a', { name: admin.name, accountId: admin.id, team: n % 3 === 0 ? 1 : 0, weaponId: TURRETS[n % 3]!, hullId: 'medium' });
-      m.join('b', { name: friend.name, accountId: friend.id, team: 1, weaponId: TURRETS[(n + 3) % 8]!, hullId: n % 2 ? 'light' : 'heavy' });
+      m.join('a', { name: admin.name, accountId: admin.id, team: n % 3 === 0 ? 1 : 0, weaponId: TURRETS[n % 3]!, hullId: 'kharakternyk' });
+      m.join('b', { name: friend.name, accountId: friend.id, team: 1, weaponId: TURRETS[(n + 3) % 8]!, hullId: n % 2 ? 'vovkulaka' : 'velet' });
       if (n % 4 === 1) m.join('g', { name: 'Гість' });
       // The "humans" are driven by bot brains so the demo has real numbers.
-      for (const p of m.players.values()) addBot(m.bots, p.tank, v.config.botProfiles.hard!);
+      for (const p of m.players.values()) addBot(m.bots, p.tank, resolveBotSkill(v.config, 32));
       let steps = 0;
       while (m.state.phase === MatchPhase.Playing && steps++ < 30 * 60 * 5) {
-        if (steps === 900) m.requestLoadout('b', 'medium', n % 2 ? 'mavka' : 'vii'); // a garage change mid-match
+        if (steps === 900) m.requestLoadout('b', 'kharakternyk', n % 2 ? 'mavka' : 'vii'); // a garage change mid-match
         m.step();
       }
       await recordMatch(db, toMatchRecord(`demo:${n}`, `demo${n}`, t0 + n * 3 * 3600_000, m.result!));

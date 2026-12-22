@@ -1,8 +1,8 @@
 # apps/admin — Tanks Admin (stage 5b)
 
 Next.js admin panel for the game: accounts (Auth.js), match history and stats, balance editing with versioning, hot
-reload into running battles, live server overview. Setup and flows: the repo `README.md` («Admin panel…», «Accounts,
-match history and stats»).
+reload into running battles, live server overview. Setup and flows: [docs/admin.md](../../docs/admin.md)
+(progression / economy: [docs/progression.md](../../docs/progression.md)).
 
 ```bash
 pnpm dev:admin                              # http://localhost:3000 (root .env: ADMIN_PASSWORD, ADMIN_TOKEN, ...)

@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ARENA_CELL_SIZE,
-  ARENA_ROWS,
   addTank,
   createDefaultConfig,
   createInput,
@@ -9,11 +7,13 @@ import {
   createWorld,
   EventType,
   parseMap,
+  MAPS,
+  loadMap,
   raycastGrid,
   setInput,
   stepWorld,
   TEAM_DUMMY,
-  TEAM_PLAYERS,
+  TEAM_BLUE,
   TICK_RATE,
   type World,
 } from '../src';
@@ -31,10 +31,11 @@ function eventsOf(world: World, type: number) {
 
 describe('map', () => {
   it('parses the arena', () => {
-    const map = parseMap(ARENA_ROWS, ARENA_CELL_SIZE);
+    const map = loadMap(MAPS.arena!);
     expect(map.width).toBe(24);
     expect(map.height).toBe(24);
-    expect(map.playerSpawns.length).toBeGreaterThan(0);
+    expect(map.zones[0].length).toBeGreaterThan(0);
+    expect(map.zones[1].length).toBeGreaterThan(0);
     expect(map.targetSpawns.length).toBeGreaterThan(1);
   });
 
@@ -63,7 +64,7 @@ describe('raycast', () => {
 describe('tank movement', () => {
   it('accelerates forward along its heading', () => {
     const world = smallWorld();
-    const tank = addTank(world, { team: 0, hullId: 'medium', weaponId: 'kotyhoroshko', spawn: { x: 6, y: 18, angle: 0 } });
+    const tank = addTank(world, { team: 0, hullId: 'kharakternyk', weaponId: 'kotyhoroshko', spawn: { x: 6, y: 18, angle: 0 } });
     setInput(tank, { ...createInput(), throttle: 1 });
     for (let i = 0; i < 15; i++) stepWorld(world);
     expect(tank.x).toBeGreaterThan(6.5);
@@ -73,7 +74,7 @@ describe('tank movement', () => {
 
   it('never penetrates walls', () => {
     const world = smallWorld();
-    const tank = addTank(world, { team: 0, hullId: 'medium', weaponId: 'kotyhoroshko', spawn: { x: 10, y: 18, angle: Math.PI / 2 } });
+    const tank = addTank(world, { team: 0, hullId: 'kharakternyk', weaponId: 'kotyhoroshko', spawn: { x: 10, y: 18, angle: Math.PI / 2 } });
     setInput(tank, { ...createInput(), throttle: 1 });
     for (let i = 0; i < TICK_RATE * 3; i++) stepWorld(world);
     // Bottom wall row starts at y = 20
@@ -83,7 +84,7 @@ describe('tank movement', () => {
 
   it('rotates the turret and re-centers it', () => {
     const world = smallWorld();
-    const tank = addTank(world, { team: 0, hullId: 'medium', weaponId: 'kotyhoroshko', spawn: { x: 10, y: 14, angle: 0 } });
+    const tank = addTank(world, { team: 0, hullId: 'kharakternyk', weaponId: 'kotyhoroshko', spawn: { x: 10, y: 14, angle: 0 } });
     setInput(tank, { ...createInput(), turret: 1 });
     for (let i = 0; i < 10; i++) stepWorld(world);
     expect(tank.turretAngle).toBeGreaterThan(0.3);
@@ -98,7 +99,7 @@ describe('tank movement', () => {
 describe('shooting', () => {
   it('fires a projectile that damages and eventually kills a dummy, which respawns', () => {
     const world = smallWorld();
-    const shooter = addTank(world, { team: TEAM_PLAYERS, hullId: 'medium', weaponId: 'kotyhoroshko', spawn: { x: 6, y: 18, angle: 0 } });
+    const shooter = addTank(world, { team: TEAM_BLUE, hullId: 'kharakternyk', weaponId: 'kotyhoroshko', spawn: { x: 6, y: 18, angle: 0 } });
     const dummy = addTank(world, { team: TEAM_DUMMY, hullId: 'dummy', weaponId: 'kotyhoroshko', spawn: { x: 16, y: 18, angle: Math.PI } });
 
     setInput(shooter, { ...createInput(), fire: true });
@@ -128,7 +129,7 @@ describe('shooting', () => {
   it('point-blank shots into a wall explode instead of tunnelling', () => {
     const world = smallWorld();
     // Facing the pillar (x=12) from 2 m away; the muzzle is 2.5 m.
-    const tank = addTank(world, { team: 0, hullId: 'medium', weaponId: 'kotyhoroshko', spawn: { x: 9.9, y: 10, angle: 0 } });
+    const tank = addTank(world, { team: 0, hullId: 'kharakternyk', weaponId: 'kotyhoroshko', spawn: { x: 9.9, y: 10, angle: 0 } });
     setInput(tank, { ...createInput(), fire: true });
     stepWorld(world);
     expect(world.projectiles.some((p) => p.active)).toBe(false);
@@ -139,7 +140,7 @@ describe('shooting', () => {
     const config = createDefaultConfig();
     config.weapons.kotyhoroshko!.bounces = 2;
     const world = createWorld(config, parseMap(SMALL, 4));
-    const tank = addTank(world, { team: 0, hullId: 'medium', weaponId: 'kotyhoroshko', spawn: { x: 6, y: 18, angle: 0 } });
+    const tank = addTank(world, { team: 0, hullId: 'kharakternyk', weaponId: 'kotyhoroshko', spawn: { x: 6, y: 18, angle: 0 } });
     setInput(tank, { ...createInput(), fire: true });
     stepWorld(world);
     setInput(tank, createInput());
@@ -153,8 +154,8 @@ describe('shooting', () => {
 
   it('is deterministic', () => {
     const run = () => {
-      const world = createWorld(createDefaultConfig(), parseMap(ARENA_ROWS, ARENA_CELL_SIZE));
-      const t = addTank(world, { team: 0, hullId: 'medium', weaponId: 'kotyhoroshko', spawn: world.map.playerSpawns[0]! });
+      const world = createWorld(createDefaultConfig(), loadMap(MAPS.arena!));
+      const t = addTank(world, { team: 0, hullId: 'kharakternyk', weaponId: 'kotyhoroshko', spawn: world.map.zones[0][0]! });
       for (const s of world.map.targetSpawns) addTank(world, { team: TEAM_DUMMY, hullId: 'dummy', weaponId: 'kotyhoroshko', spawn: s });
       for (let i = 0; i < 300; i++) {
         setInput(t, { throttle: i % 90 < 60 ? 1 : -1, steer: i % 50 < 20 ? 1 : 0, turret: i % 70 < 10 ? -1 : 0, centerTurret: false, fire: i % 7 === 0, aimTurret: i % 200 > 150, aimAngle: i * 0.07 });

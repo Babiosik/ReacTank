@@ -18,13 +18,24 @@ export class CameraRig {
   /** Trauma-based shake (explosions nearby, hits on me); off via settings. */
   readonly shake = new CameraShake();
   private look = new THREE.Vector3();
+  private readonly target = new THREE.Vector3();
 
   constructor(readonly camera: THREE.PerspectiveCamera) {}
 
   private y = 0;
 
-  /** (x, z) = interpolated tank position, y = its height; aim = hull + turret angle (sim radians). */
-  update(dt: number, x: number, y: number, z: number, aim: number): void {
+  /**
+   * (x, z) = interpolated tank position, y = its height; aim = hull + turret angle (sim radians).
+   * `falling` (stage 14: into a hole / off the map): the camera stops where it is, at the edge, and
+   * turns to watch the tank drop below.
+   */
+  update(dt: number, x: number, y: number, z: number, aim: number, falling = false): void {
+    if (falling && this.initialized) {
+      this.look.lerp(this.target.set(x, y + 1, z), 1 - Math.exp(-dt * 10));
+      this.camera.position.copy(this.cur);
+      this.camera.lookAt(this.look);
+      return;
+    }
     const first = !this.initialized;
     this.yaw = first ? aim : lerpAngle(this.yaw, aim, 1 - Math.exp(-dt * 7));
     // Height follows smoothly so ramps and drops don't jolt the view.

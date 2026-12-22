@@ -1,8 +1,12 @@
+import { tiltPad } from './physics';
 import type { TankState } from './types';
 
 /**
- * Tank hit box: an oriented box (OBB) along the hull heading,
- * from z to z + bodyHeight. Rays are parameterized by HORIZONTAL distance t:
+ * Tank hit box: an oriented box (OBB) along the hull heading, upright,
+ * from z to z + bodyHeight. A hull tilted on a ramp or swaying gets the box
+ * stretched vertically by tiltPad (its ends rise / sink by halfLength * sin
+ * pitch), so a tilted tank is never missed through; the extra margin is a few
+ * dozen centimeters at the box ends. Rays are parameterized by HORIZONTAL distance t:
  * point(t) = (ox + dx*t, oy + dy*t, oz + slope*t), with (dx, dy) normalized.
  */
 
@@ -56,8 +60,9 @@ export function rayTankBox(
     if (tmin > tmax) return -1;
   }
   // slab z
-  const z0 = t.z - pad;
-  const z1 = t.z + t.bodyHeight + pad;
+  const tp = tiltPad(t);
+  const z0 = t.z - pad - tp;
+  const z1 = t.z + t.bodyHeight + pad + tp;
   if (Math.abs(slope) < 1e-9) {
     if (oz < z0 || oz > z1) return -1;
   } else {
@@ -84,7 +89,10 @@ export function distToTankBox(x: number, y: number, z: number, t: TankState): nu
   const ry = y - t.y;
   const lx = Math.abs(rx * c + ry * s) - t.halfLength;
   const ly = Math.abs(-rx * s + ry * c) - t.halfWidth;
-  const lz = z < t.z ? t.z - z : z > t.z + t.bodyHeight ? z - t.z - t.bodyHeight : 0;
+  const tp = tiltPad(t);
+  const z0 = t.z - tp;
+  const z1 = t.z + t.bodyHeight + tp;
+  const lz = z < z0 ? z0 - z : z > z1 ? z - z1 : 0;
   const ex = lx > 0 ? lx : 0;
   const ey = ly > 0 ? ly : 0;
   return Math.sqrt(ex * ex + ey * ey + lz * lz);

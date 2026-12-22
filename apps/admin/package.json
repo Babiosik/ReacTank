@@ -9,6 +9,7 @@
     "start": "next start --port 3000",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
+    "test:changed": "vitest run --changed --passWithNoTests",
     "e2e": "playwright test",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",

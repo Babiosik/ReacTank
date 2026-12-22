@@ -32,6 +32,11 @@ import {
   type MatchResult,
   type MatchSettings,
   type NetEvent,
+  type RewardMessage,
+  type TeamMessage,
+  type QuickChatMessage,
+  type QuickChatRequest,
+  type SpawnChoiceRequest,
   type ScoreboardMessage,
   type ScoreRow,
   type Pose,
@@ -39,7 +44,11 @@ import {
   type TankState,
   type WelcomeMessage,
   type World,
+  pivotX,
+  pivotY,
+  tankWeapon,
 } from '@tanks/shared';
+import { account } from '../app/account';
 import type { GameMode } from '../game/GameMode';
 
 /** Colyseus close code for a leave the client asked for. */
@@ -63,9 +72,11 @@ export class OnlineMode implements GameMode {
   readonly score: [number, number] = [0, 0];
   phase: number = MatchPhase.Playing;
   result: MatchResult | null = null;
+  reward: RewardMessage | null = null;
   onEvents: (world: World) => void = () => {};
   onNewRound: () => void = () => {};
   onLost: (message: string) => void = () => {};
+  onQuickChat: (msg: QuickChatMessage) => void = () => {};
 
   private readonly ids: NetIds;
   /** Balance of the server's match (Welcome / ConfigUpdate); the mirror world runs on it. */
@@ -79,6 +90,8 @@ export class OnlineMode implements GameMode {
   private predictor: Predictor;
   private rows: ScoreRow[] = [];
   private resultAt = 0;
+  /** Team for the next round confirmed by the server (TeamChoice), -1 = unchanged. */
+  private plannedTeam = -1;
   private readonly buffer = new SnapshotBuffer();
   private readonly clock = new ClockSync();
   private readonly queue = new EventQueue();
@@ -87,7 +100,7 @@ export class OnlineMode implements GameMode {
   private readonly local = createNetEvent();
   private readonly writer = new ByteWriter(256);
   private readonly frames: InputFrame[] = [];
-  private readonly pose: Pose = { x: 0, y: 0, z: 0, angle: 0, turretAngle: 0 };
+  private readonly pose: Pose = { x: 0, y: 0, z: 0, angle: 0, turretAngle: 0, pitch: 0, roll: 0 };
   private renderTick = 0;
   private link: LinkState = 'connected';
   private lostMessage = '';
@@ -144,13 +157,21 @@ export class OnlineMode implements GameMode {
 
     room.onMessage(NetMsg.Welcome, (w: WelcomeMessage) => this.onWelcome(w));
     room.onMessage(NetMsg.Scoreboard, (m: ScoreboardMessage) => (this.rows = m.rows));
+    room.onMessage(NetMsg.TeamChoice, (m: TeamMessage) => (this.plannedTeam = m.team));
     room.onMessage(NetMsg.RoundEnd, (r: MatchResult) => {
       this.result = r;
+      this.plannedTeam = -1;
+      this.reward = null;
       this.resultAt = performance.now();
+    });
+    room.onMessage(NetMsg.Reward, (m: RewardMessage) => {
+      this.reward = m;
+      account.applyReward(m);
     });
     room.onMessage(NetMsg.Snapshot, (bytes: Uint8Array) => this.onSnapshot(bytes));
     room.onMessage(NetMsg.Config, (m: ConfigUpdateMessage) => this.onConfig(m));
     room.onMessage(NetMsg.Events, (bytes: Uint8Array) => this.onEventsMessage(bytes));
+    room.onMessage(NetMsg.QuickChatEvent, (m: QuickChatMessage) => this.onQuickChat(m));
     room.onMessage(NetMsg.Pong, (m: { t: number }) => {
       const sample = performance.now() - m.t;
       this.rtt = this.rtt < 0 ? sample : this.rtt + (sample - this.rtt) * 0.25;
@@ -202,6 +223,7 @@ export class OnlineMode implements GameMode {
       this.score[0] = this.score[1] = 0;
       this.phase = MatchPhase.Playing;
       this.result = null;
+      this.reward = null;
       this.cooldownMs = this.chargeLeftMs = 0;
       this.onNewRound();
     }
@@ -268,7 +290,7 @@ export class OnlineMode implements GameMode {
   /** Muzzle flash / recoil / charge glow right away, ahead of the server. */
   private cosmetics(input: Readonly<TankInput>): void {
     const t = this.predictor.tank;
-    const w = this.world.config.weapons[t.weaponId]!;
+    const w = tankWeapon(this.world, t);
     this.fireHeld = input.fire;
     if (this.cooldownMs > 0) this.cooldownMs -= STEP_MS;
     if (this.chargeLeftMs > 0) {
@@ -288,13 +310,13 @@ export class OnlineMode implements GameMode {
   }
 
   private localMuzzle(t: TankState): void {
-    const w = this.world.config.weapons[t.weaponId]!;
+    const w = tankWeapon(this.world, t);
     const a = t.angle + t.turretAngle;
     const e = this.local;
     e.tick = 0; // released on the next frame
     e.type = EventType.Fire;
-    e.x = t.x + Math.cos(a) * w.muzzleLength;
-    e.y = t.y + Math.sin(a) * w.muzzleLength;
+    e.x = pivotX(t) + Math.cos(a) * w.muzzleLength;
+    e.y = pivotY(t) + Math.sin(a) * w.muzzleLength;
     e.z = t.z + t.muzzleHeight;
     e.tankId = -1;
     e.sourceId = t.id;
@@ -321,12 +343,12 @@ export class OnlineMode implements GameMode {
     pred.smooth(dtSec);
     const p = pred.renderPose(alpha, this.pose);
     const me = this.player;
-    setNetPose(me, p.x, p.y, p.z, p.angle, p.turretAngle);
+    setNetPose(me, p.x, p.y, p.z, p.angle, p.turretAngle, p.pitch, p.roll);
     me.vz = pred.tank.vz;
     me.speed = pred.tank.speed; // engine pitch
     me.alive = pred.tank.alive;
     // Instant feedback for the own weapon (the server confirms damage later).
-    const w = this.world.config.weapons[me.weaponId]!;
+    const w = tankWeapon(this.world, me);
     if (w.fire === 'cone' || w.fire === 'beam') me.firing = this.fireHeld && me.alive && !me.overheated && me.energy > 0;
     else if (w.fire === 'hitscan') {
       me.chargeMs = Math.max(0, this.chargeLeftMs);
@@ -346,8 +368,8 @@ export class OnlineMode implements GameMode {
     this.snapsReceived = this.snapsMissed = 0;
   }
 
-  setLoadout(hullId: string, weaponId: string): void {
-    this.room.send(NetMsg.Loadout, { hullId, weaponId });
+  setLoadout(hullId: string, weaponId: string, paintId?: string): void {
+    this.room.send(NetMsg.Loadout, paintId ? { hullId, weaponId, paintId } : { hullId, weaponId });
   }
 
   timeLeftMs(): number | null {
@@ -359,6 +381,22 @@ export class OnlineMode implements GameMode {
 
   scoreboard(): readonly ScoreRow[] {
     return this.rows;
+  }
+
+  requestTeam(team: number): void {
+    this.room.send(NetMsg.Team, { team } satisfies TeamMessage);
+  }
+
+  quickChat(phrase: number): void {
+    this.room.send(NetMsg.QuickChat, { phrase } satisfies QuickChatRequest);
+  }
+
+  spawnChoice(point: number): void {
+    this.room.send(NetMsg.SpawnChoice, { point } satisfies SpawnChoiceRequest);
+  }
+
+  nextTeam(): number {
+    return this.plannedTeam >= 0 ? this.plannedTeam : this._player.team;
   }
 
   resultsLeftMs(): number {

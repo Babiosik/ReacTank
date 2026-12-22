@@ -1,4 +1,4 @@
-import { formatKd, formatScore, MAPS } from '@tanks/shared';
+import { formatKd, formatScore, MAPS, MODE_NAMES, type ModeId } from '@tanks/shared';
 import { ArrowLeft } from 'lucide-react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
@@ -17,7 +17,7 @@ import { cn } from '@/lib/utils';
 export const metadata: Metadata = { title: 'Match' };
 export const dynamic = 'force-dynamic';
 
-function TeamTable({ team, players, won }: { team: number; players: MatchPlayerRow[]; won: boolean }) {
+function TeamTable({ team, players, won, ctf, cp }: { team: number; players: MatchPlayerRow[]; won: boolean; ctf: boolean; cp: boolean }) {
   const rows = teamRows(players, team);
   return (
     <Card>
@@ -38,6 +38,17 @@ function TeamTable({ team, players, won }: { team: number; players: MatchPlayerR
               <TableHead className="text-right">Damage</TableHead>
               <TableHead className="text-right">Healing</TableHead>
               <TableHead className="text-right">Accuracy</TableHead>
+              <TableHead className="text-right" title="Longest kill streak">Streak</TableHead>
+              {ctf && (
+                <TableHead className="text-right" title="Capture the flag: captures / steals off the enemy base / own flag returns">
+                  Cap / steal / ret
+                </TableHead>
+              )}
+              {cp && (
+                <TableHead className="text-right" title="Control points: points this player helped capture / neutralize">
+                  Cap / neut
+                </TableHead>
+              )}
               <TableHead className="text-right">Played</TableHead>
             </TableRow>
           </TableHeader>
@@ -70,6 +81,17 @@ function TeamTable({ team, players, won }: { team: number; players: MatchPlayerR
                     '—'
                   )}
                 </TableCell>
+                <TableCell className="text-right tabular-nums">{p.longestStreak ?? '—'}</TableCell>
+                {ctf && (
+                  <TableCell className="text-right tabular-nums whitespace-nowrap">
+                    {p.captures} / {p.steals} / {p.returns}
+                  </TableCell>
+                )}
+                {cp && (
+                  <TableCell className="text-right tabular-nums whitespace-nowrap">
+                    {p.pointCaptures} / {p.pointNeutralizes}
+                  </TableCell>
+                )}
                 <TableCell className="text-right tabular-nums">{clock(p.playedMs)}</TableCell>
               </TableRow>
             ))}
@@ -94,7 +116,7 @@ export default async function MatchPage({ params }: { params: Promise<{ id: stri
       </Link>
       <PageHeader
         title={`${m.battleName} · ${MAPS[m.mapId]?.name ?? m.mapId}`}
-        description={`Ended ${dateTime(m.endedAt)} · room ${m.roomId} · ${s.botsPerTeam} per team · bots ${s.botDifficulty}`}
+        description={`${MODE_NAMES[m.mode as ModeId] ?? m.mode} · ended ${dateTime(m.endedAt)} · room ${m.roomId} · ${s.botsPerTeam} per team${m.botDifficulty ? ` · bots ${m.botDifficulty}` : ` · bots around rank ${s.creatorRank ?? 1}`}`}
       />
 
       <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -107,7 +129,10 @@ export default async function MatchPage({ params }: { params: Promise<{ id: stri
           }
           hint={m.winner < 0 ? 'draw' : `${TEAMS[m.winner]} won`}
         />
-        <Kpi label="Duration" value={clock(m.durationMs)} hint={[s.killLimit ? `${s.killLimit} kills` : null, s.timeLimitMs ? `${s.timeLimitMs / 60000} min` : null].filter(Boolean).join(' · ')} />
+        <Kpi
+          label="Duration"
+          value={clock(m.durationMs)}
+          hint={[s.killLimit ? `${s.killLimit} kills` : null, s.captureLimit ? `${s.captureLimit} captures` : null, s.pointLimit ? `${s.pointLimit} points` : null, s.timeLimitMs ? `${s.timeLimitMs / 60000} min` : null].filter(Boolean).join(' · ')} />
         <Kpi
           label="Balance"
           value={m.balanceVersion === 0 ? 'built-in' : `v${m.balanceVersion}`}
@@ -116,9 +141,43 @@ export default async function MatchPage({ params }: { params: Promise<{ id: stri
         <Kpi label="Seed" value={<span className="font-mono text-xl">{m.seed}</span>} hint="kept as data (map spawns, bot RNG)" />
       </div>
 
+      {m.ctf && (
+        <div className="mb-4 grid gap-3 sm:grid-cols-3">
+          {(['captures', 'steals', 'returns'] as const).map((k) => (
+            <Kpi
+              key={k}
+              label={k === 'captures' ? 'Captures' : k === 'steals' ? 'Steals off the base' : 'Own flag returns'}
+              value={
+                <>
+                  <span className={TEAM_TEXT[0]}>{m.ctf![k][0]}</span> : <span className={TEAM_TEXT[1]}>{m.ctf![k][1]}</span>
+                </>
+              }
+              hint="capture the flag, blue : red"
+            />
+          ))}
+        </div>
+      )}
+
+      {m.cp && (
+        <div className="mb-4 grid gap-3 sm:grid-cols-2">
+          {(['captures', 'neutralizes'] as const).map((k) => (
+            <Kpi
+              key={k}
+              label={k === 'captures' ? 'Points captured' : 'Points neutralized'}
+              value={
+                <>
+                  <span className={TEAM_TEXT[0]}>{m.cp![k][0]}</span> : <span className={TEAM_TEXT[1]}>{m.cp![k][1]}</span>
+                </>
+              }
+              hint="control points, blue : red"
+            />
+          ))}
+        </div>
+      )}
+
       <div className="grid gap-4 2xl:grid-cols-2">
-        <TeamTable team={0} players={players} won={m.winner === 0} />
-        <TeamTable team={1} players={players} won={m.winner === 1} />
+        <TeamTable team={0} players={players} won={m.winner === 0} ctf={m.mode === 'ctf'} cp={m.mode === 'cp'} />
+        <TeamTable team={1} players={players} won={m.winner === 1} ctf={m.mode === 'ctf'} cp={m.mode === 'cp'} />
       </div>
       <p className="mt-3 text-xs text-muted-foreground">
         Score: points for kills, damage and healing (weights from the balance version); rounds recorded before scoring show “—”.

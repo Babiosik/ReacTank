@@ -24,7 +24,7 @@ const billboard = /* glsl */ `
 /**
  * Bars: `aData` = (fill 0..1, frozen 0/1, burning 0/1, mark) where mark is
  * 0 none, 1 "needs healing" (viewer has a heal weapon), 2 being healed by
- * the viewer right now (pulsing). `aColor` = HP color.
+ * the viewer right now (pulsing). `aColor` = the tank's team color (`teamRgb`).
  */
 export function overheadBarMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
@@ -69,8 +69,9 @@ export function overheadBarMaterial(): THREE.ShaderMaterial {
             col = frozen && (!burning || vUv.y > 0.5) ? vec3(0.6, 0.85, 1.0) : vec3(1.0, 0.5, 0.1);
           } else {
             float x = (p.x - bw - capW) / (SIZE.x - 2.0 * bw - capW);
-            col = x <= vData.x ? vColor : vec3(0.1, 0.1, 0.1);
-            a = x <= vData.x ? 0.95 : 0.7;
+            // team-colored fill; the empty part is dark so the length reads at a glance
+            col = x <= vData.x ? vColor : vec3(0.035, 0.04, 0.05);
+            a = x <= vData.x ? 0.95 : 0.85;
           }
         }
         gl_FragColor = vec4(col, a);

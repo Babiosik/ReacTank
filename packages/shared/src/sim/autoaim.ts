@@ -35,9 +35,10 @@ const AIM_CANDIDATES: readonly (readonly [boolean, number])[] = [
 
 /**
  * Slope at which a shot from (ox, oy, oz) along (dx, dy) hits `t`'s box with
- * no terrain in the way, within the weapon's vertical auto-aim limits; NaN
- * if there is none. Tries the box center first, then higher and lower points,
- * so a target half hidden behind a plateau edge is still hit where it shows.
+ * no terrain in the way, within the weapon's vertical auto-aim limits around
+ * the barrel's own elevation `basePitch` (tilted hull on a ramp / swaying);
+ * NaN if there is none. Tries the box center first, then higher and lower
+ * points, so a target half hidden behind a plateau edge is still hit where it shows.
  */
 export function slopeToward(
   world: World,
@@ -49,11 +50,12 @@ export function slopeToward(
   dy: number,
   t: TankState,
   maxDist: number,
+  basePitch = 0,
 ): number {
   const tIn = rayTankFootprint(ox, oy, dx, dy, t);
   if (tIn < 0 || tIn > maxDist) return NaN;
-  const up = Math.tan(weapon.autoAimPitch ?? 0);
-  const down = Math.tan(weapon.autoAimPitchDown ?? weapon.autoAimPitch ?? 0);
+  const up = pitchLimit(basePitch + (weapon.autoAimPitch ?? 0));
+  const down = -pitchLimit(basePitch - (weapon.autoAimPitchDown ?? weapon.autoAimPitch ?? 0));
   // Distance along the ray closest to the box center (at least the entry).
   let tc = (t.x - ox) * dx + (t.y - oy) * dy;
   if (tc < tIn) tc = tIn;
@@ -74,14 +76,21 @@ export function slopeToward(
   return NaN;
 }
 
+/** Slope of an elevation, kept off the vertical. */
+function pitchLimit(pitch: number): number {
+  return Math.tan(pitch > 1.5 ? 1.5 : pitch < -1.5 ? -1.5 : pitch);
+}
+
 /**
- * Auto-aim for a discrete shot fired from (ox, oy, oz) with the turret at
- * world angle `angle`:
+ * Auto-aim for a discrete shot fired from (ox, oy, oz) with the barrel at
+ * world angle `angle` and elevation `basePitch` (see barrelPose):
  * 1. horizontal: the enemy whose center is within weapon.autoAimYaw of the
  *    turret (smallest offset, then nearest) and can be hit with nothing in the
  *    way gets the shot, aimed at its center;
- * 2. otherwise the shot goes along the turret, pitched (vertical auto-aim) at
- *    the nearest enemy under the crosshair, or level if there is none.
+ * 2. otherwise the shot goes along the barrel, pitched (vertical auto-aim) at
+ *    the nearest enemy under the crosshair, or straight along the barrel if
+ *    there is none.
+ * The vertical window is measured from the barrel, not from the horizon.
  * Pure function of the world: identical for players, bots, server and prediction.
  */
 export function aimShot(
@@ -94,6 +103,7 @@ export function aimShot(
   angle: number,
   maxDist: number,
   out: ShotAim,
+  basePitch = 0,
 ): ShotAim {
   const tanks = world.tanks;
   const yaw = weapon.autoAimYaw ?? 0;
@@ -117,7 +127,7 @@ export function aimShot(
       if (off > bestOff + 1e-9 || (off >= bestOff - 1e-9 && d >= bestDist)) continue;
       const dx = rx / d;
       const dy = ry / d;
-      const slope = slopeToward(world, weapon, ox, oy, oz, dx, dy, t, maxDist);
+      const slope = slopeToward(world, weapon, ox, oy, oz, dx, dy, t, maxDist, basePitch);
       if (slope !== slope) continue; // NaN: blocked or out of reach
       best = t;
       bestOff = off;
@@ -140,7 +150,7 @@ export function aimShot(
   const dy = Math.sin(angle);
   out.dx = dx;
   out.dy = dy;
-  out.slope = 0;
+  out.slope = basePitch === 0 ? 0 : Math.tan(basePitch);
   out.targetId = -1;
   out.yawLock = false;
   if ((weapon.autoAimPitch ?? 0) <= 0 && (weapon.autoAimPitchDown ?? 0) <= 0) return out;
@@ -151,7 +161,7 @@ export function aimShot(
     if (!t.alive || t === shooter || t.team === shooter.team) continue;
     const tIn = rayTankFootprint(ox, oy, dx, dy, t);
     if (tIn < 0 || tIn > maxDist || tIn >= bestT) continue;
-    const slope = slopeToward(world, weapon, ox, oy, oz, dx, dy, t, maxDist);
+    const slope = slopeToward(world, weapon, ox, oy, oz, dx, dy, t, maxDist, basePitch);
     if (slope !== slope) continue;
     bestT = tIn;
     out.slope = slope;

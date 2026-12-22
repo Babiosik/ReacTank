@@ -1,13 +1,14 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { MAX_PLAYER_NAME } from '@tanks/shared';
+import { MAX_PLAYER_NAME, setMaps } from '@tanks/shared';
 import { account } from '../app/account';
 import { loadLoadout, loadName } from '../app/storage';
 import { LobbyClient } from '../net/LobbyClient';
-import { fetchServerConfig } from '../net/serverConfig';
+import { fetchServerConfig, fetchServerMaps } from '../net/serverConfig';
 import { AccountBox } from './AccountBox';
 import { BattleList } from './BattleList';
 import { CreateBattle } from './CreateBattle';
 import { Garage } from './Garage';
+import { JoinDialog } from './JoinDialog';
 import { SettingsPanel } from './SettingsMenu';
 import type { LobbyProps, StartRequest } from './mount';
 
@@ -19,15 +20,27 @@ const CONFIG_REFRESH_MS = 15_000;
 
 export function LobbyApp({ serverUrl, config: builtIn, preview, message, onStart }: LobbyProps) {
   const [config, setConfig] = useState(builtIn);
+  /** ids + versions of the server's maps (re-renders the lists when the admin publishes one). */
+  const [, setMapsStamp] = useState('');
   useEffect(() => {
     let version = -1;
-    const pull = () =>
+    let stamp = '';
+    const pull = () => {
       void fetchServerConfig(serverUrl).then((r) => {
         if (r && r.version !== version) {
           version = r.version;
           setConfig(r.config);
         }
       });
+      void fetchServerMaps(serverUrl).then((maps) => {
+        const next = maps?.map((m) => `${m.map.id}@${m.version}`).join(',') ?? '';
+        if (maps && next !== stamp) {
+          stamp = next;
+          setMaps(maps);
+          setMapsStamp(next);
+        }
+      });
+    };
     pull();
     const timer = setInterval(pull, CONFIG_REFRESH_MS);
     return () => clearInterval(timer);
@@ -35,6 +48,8 @@ export function LobbyApp({ serverUrl, config: builtIn, preview, message, onStart
   const [tab, setTab] = useState<Tab>('battles');
   const [name, setName] = useState(loadName);
   const [creating, setCreating] = useState(false);
+  /** Room whose team dialog is open. */
+  const [joining, setJoining] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(message ?? null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -97,7 +112,7 @@ export function LobbyApp({ serverUrl, config: builtIn, preview, message, onStart
             }}
           />
         </label>
-        <AccountBox serverUrl={serverUrl} online={lobby.status === 'online'} />
+        <AccountBox serverUrl={serverUrl} online={lobby.status === 'online'} config={config} />
         <button className="btn" onClick={() => setSettingsOpen(true)}>
           Налаштування
         </button>
@@ -111,14 +126,18 @@ export function LobbyApp({ serverUrl, config: builtIn, preview, message, onStart
 
       <main className="lobby-main">
         {tab === 'battles' ? (
-          <BattleList lobby={lobby} config={config} disabled={busy !== null} onJoin={(roomId, team) => start({ roomId, team }, 'Приєднання…')} onCreate={() => setCreating(true)} />
+          <BattleList lobby={lobby} config={config} disabled={busy !== null} onPick={setJoining} onCreate={() => setCreating(true)} />
         ) : (
           <div className="panel">
             <Garage
-              key={accountVersion}
+              key={account.user?.id ?? 'guest'}
               config={config}
               preview={preview}
               initial={loadout}
+              progress={account.ownership()}
+              onBuy={account.user ? (kind, id) => account.buy(kind, id) : undefined}
+              onUpgrade={account.user ? (kind, id, level) => account.upgrade(kind, id, level) : undefined}
+              buyHint="Увійди в акаунт, щоб відкривати нову техніку"
               onChange={(garage) => account.save({ garage })}
               note={account.user ? 'Збірка зберігається в акаунті і застосовується при вході в бій.' : 'Збірка зберігається на цьому комп’ютері і застосовується при вході в бій.'}
             />
@@ -130,9 +149,21 @@ export function LobbyApp({ serverUrl, config: builtIn, preview, message, onStart
         <CreateBattle
           online={lobby.status === 'online'}
           onCancel={() => setCreating(false)}
-          onSubmit={(settings, offline) => {
+          onSubmit={(settings, offline, team) => {
             setCreating(false);
-            void start(offline ? { offline: settings } : { create: settings }, offline ? 'Запуск…' : 'Створення бою…');
+            void start(offline ? { offline: settings, team } : { create: settings, team }, offline ? 'Запуск…' : 'Створення бою…');
+          }}
+        />
+      )}
+      {/* Modals live here, outside every `.panel` (its clip-path would clip them). */}
+      {joining && lobby.battles.get(joining) && (
+        <JoinDialog
+          battle={lobby.battles.get(joining)!}
+          onCancel={() => setJoining(null)}
+          onJoin={(team) => {
+            const roomId = joining;
+            setJoining(null);
+            void start({ roomId, team }, 'Приєднання…');
           }}
         />
       )}

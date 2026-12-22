@@ -88,6 +88,23 @@ export function schemeCodes(s: ControlScheme): string[] {
   return [...s.forward, ...s.back, ...s.left, ...s.right, ...s.turretLeft, ...s.turretRight, ...s.center, ...s.fire];
 }
 
+/**
+ * Keys bound outside the schemes: Space fire, F1 hint, F3 bot overlay, Tab
+ * scores, Esc menu, M mute, 1..4 team quick chat, Q / E previous / next
+ * respawn place in control points (Keyboard.ts, AudioEngine).
+ * No scheme may use any of them (controls.test.ts).
+ */
+export const QUICK_CHAT_KEYS: readonly string[] = ['Digit1', 'Digit2', 'Digit3', 'Digit4'];
+/** Control points respawn place while dead: previous / next (stage 16b). */
+export const SPAWN_PICK_KEYS: readonly [string, string] = ['KeyQ', 'KeyE'];
+export const RESERVED_KEYS: readonly string[] = ['Space', 'F1', 'F3', 'Tab', 'Escape', 'KeyM', ...QUICK_CHAT_KEYS, ...SPAWN_PICK_KEYS];
+
+/** Phrase index of a quick chat key (Digit1 → 0), or -1 (not a chat key, or beyond the phrase count). */
+export function quickChatKey(code: string, phraseCount: number): number {
+  const i = QUICK_CHAT_KEYS.indexOf(code);
+  return i < phraseCount ? i : -1;
+}
+
 function any(codes: readonly string[], down: (code: string) => boolean): number {
   for (const c of codes) if (down(c)) return 1;
   return 0;

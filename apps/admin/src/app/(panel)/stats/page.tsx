@@ -1,4 +1,4 @@
-import { createDefaultConfig, formatKd, headToHead, kdRatio, NO_VALUE, summarize, summarizeBy, weaponByVersion } from '@tanks/shared';
+import { createDefaultConfig, formatKd, headToHead, kdRatio, NO_VALUE, summarize, summarizeBy, summarizeDrops, weaponByVersion } from '@tanks/shared';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { PageHeader } from '@/components/PageHeader';
@@ -8,7 +8,8 @@ import { VersionTrend } from '@/components/stats/VersionTrend';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { getDb } from '@/db/client';
-import { loadRows } from '@/lib/matches';
+import { loadDropRows, loadRows } from '@/lib/matches';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { listUsers } from '@/lib/users';
 import { num } from '@/lib/format';
 
@@ -28,10 +29,13 @@ export default async function StatsPage({ searchParams }: { searchParams: Promis
   const ub = users.find((u) => u.id === b);
   const who = q.who === 'all' ? 'all' : 'humans';
 
-  const [pair, everyone] = await Promise.all([
+  const [pair, everyone, dropRows] = await Promise.all([
     a !== undefined && b !== undefined ? loadRows(db, { accountIds: [a, b] }) : Promise.resolve([]),
     loadRows(db, { bots: who === 'all', guests: true }),
+    loadDropRows(db),
   ]);
+  const drops = summarizeDrops(dropRows);
+  const dropNames = createDefaultConfig().drops.types;
   const h = a !== undefined && b !== undefined ? headToHead(pair, a, b) : null;
   const rowsA = pair.filter((r) => r.accountId === a);
   const rowsB = pair.filter((r) => r.accountId === b);
@@ -145,6 +149,47 @@ export default async function StatsPage({ searchParams }: { searchParams: Promis
           </CardHeader>
           <CardContent>
             <VersionTrend points={weaponByVersion(everyone)} colors={COLORS} />
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle>Supply drops</CardTitle>
+            <CardDescription>
+              Humans vs bots by drop type (crystals, treasure, buffs, medkit), and the drop crystals an account earns per hour of play: tune the frequency in Balance → Economy (goal ≈ 10 % of a player's crystals).
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-4">
+            <div className="grid gap-3 sm:grid-cols-3">
+              <Kpi label="Battle time with drops" value={`${num(drops.hours, 1)} h`} hint={`${drops.matches} rounds`} />
+              <Kpi label="Crystals from drops" value={num(drops.crystals, 0)} hint="credited to accounts" />
+              <Kpi label="Per account hour" value={drops.crystalsPerAccountHour === null ? NO_VALUE : num(drops.crystalsPerAccountHour, 1)} hint="drop crystals / hour played" />
+            </div>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Drop</TableHead>
+                  <TableHead className="text-right">Picked</TableHead>
+                  <TableHead className="text-right">Per battle hour</TableHead>
+                  <TableHead className="text-right">Humans</TableHead>
+                  <TableHead className="text-right">Bots</TableHead>
+                  <TableHead className="text-right">Humans %</TableHead>
+                  <TableHead className="text-right">Expired</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {drops.byType.map((t) => (
+                  <TableRow key={t.id}>
+                    <TableCell>{dropNames[t.id]?.name ?? t.id}</TableCell>
+                    <TableCell className="text-right tabular-nums">{t.picked}</TableCell>
+                    <TableCell className="text-right tabular-nums">{t.perHour === null ? NO_VALUE : num(t.perHour, 1)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{t.humans}</TableCell>
+                    <TableCell className="text-right tabular-nums">{t.bots}</TableCell>
+                    <TableCell className="text-right tabular-nums">{t.humanShare === null ? NO_VALUE : pct(t.humanShare)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{t.expired}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
           </CardContent>
         </Card>
       </section>

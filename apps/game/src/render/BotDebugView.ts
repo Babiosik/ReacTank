@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { groundHeight, lerp, SIGHT_POINTS, sightPoint, type BotBrain, type BotStateName, type BotSystem, type GridMap } from '@tanks/shared';
+import { groundHeight, lerp, pivotX, pivotY, SIGHT_POINTS, sightPoint, type BotBrain, type BotStateName, type BotSystem, type GridMap } from '@tanks/shared';
 import type { MaterialFactory } from './MaterialFactory';
 
 /** Enough for ~25 bots with full paths; extra segments are dropped. */
@@ -126,7 +126,7 @@ export class BotDebugView {
       const ey = ty + t.muzzleHeight;
       for (let k = 0; k < SIGHT_POINTS; k++) {
         const p = sightPoint(tg, k, this.sp);
-        this.seg(x, z, p[0]!, p[1]!, b.sightMask & (1 << k) ? SIGHT_CLEAR : SIGHT_BLOCKED, ey, p[2]!);
+        this.seg(pivotX(t), pivotY(t), p[0]!, p[1]!, b.sightMask & (1 << k) ? SIGHT_CLEAR : SIGHT_BLOCKED, ey, p[2]!);
       }
     }
     // Just spotted: a starburst over the bot while the reaction delay runs.

@@ -5,8 +5,9 @@ import type { EffectComposer } from 'postprocessing';
 import type { Effects } from './Effects';
 import type { MaterialFactory } from './MaterialFactory';
 import { needsPostprocessing, type QualityPreset } from './quality';
+import { SKY_HORIZON, skyTexture } from './sky';
 
-const SKY = 0xa9c4dc;
+const SKY = SKY_HORIZON;
 const SUN_DIR = new THREE.Vector3(-0.45, -1, -0.3).normalize();
 const SUN_INTENSITY = 2.4;
 
@@ -115,6 +116,8 @@ export class RenderContext {
     this.sun.shadow.mapSize.set(preset.shadowMapSize || 512, preset.shadowMapSize || 512);
     this.sun.visible = preset.shadows !== 'csm';
     this.hemi.intensity = preset.materials === 'lambert' ? 1.3 : 0.6;
+    // procedural gradient + clouds on medium+ (render/sky.ts), the flat color on low
+    this.scene.background = preset.materials === 'lambert' ? new THREE.Color(SKY) : skyTexture();
 
     if (preset.envMap) {
       const pmrem = new THREE.PMREMGenerator(r);
@@ -151,7 +154,7 @@ export class RenderContext {
     effects.setLightPool(this.lightPool);
 
     const csm = this.csm;
-    factory.rebuild(preset, csm ? (m, key) => key === 'solid' && csm.setupMaterial(m) : null);
+    factory.rebuild(preset, csm ? (m, key) => (key === 'solid' || key === 'tank') && csm.setupMaterial(m) : null);
 
     if (pp) {
       const composer = new pp.EffectComposer(r, { frameBufferType: THREE.HalfFloatType });

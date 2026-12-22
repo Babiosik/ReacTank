@@ -8,6 +8,8 @@ export interface QualityPreset {
   materials: 'lambert' | 'standard';
   envMap: boolean;
   normalMaps: boolean;
+  /** Texture atlas cell size (stage 11, S/texture/layout.ts): 0 = no textures (low), 256 medium, 512 high+. */
+  textureCell: 0 | 256 | 512;
   shadows: 'blob' | 'directional' | 'csm';
   shadowMapSize: number;
   ssao: boolean;
@@ -29,6 +31,7 @@ export const QUALITY_PRESETS: Record<QualityLevel, QualityPreset> = {
     materials: 'lambert',
     envMap: false,
     normalMaps: false,
+    textureCell: 0,
     shadows: 'blob',
     shadowMapSize: 0,
     ssao: false,
@@ -45,6 +48,7 @@ export const QUALITY_PRESETS: Record<QualityLevel, QualityPreset> = {
     materials: 'standard',
     envMap: true,
     normalMaps: false,
+    textureCell: 256,
     shadows: 'directional',
     shadowMapSize: 1024,
     ssao: false,
@@ -61,6 +65,7 @@ export const QUALITY_PRESETS: Record<QualityLevel, QualityPreset> = {
     materials: 'standard',
     envMap: true,
     normalMaps: true,
+    textureCell: 512,
     shadows: 'csm',
     shadowMapSize: 1024,
     ssao: true,
@@ -77,6 +82,7 @@ export const QUALITY_PRESETS: Record<QualityLevel, QualityPreset> = {
     materials: 'standard',
     envMap: true,
     normalMaps: true,
+    textureCell: 512,
     shadows: 'csm',
     shadowMapSize: 2048,
     ssao: true,

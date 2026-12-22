@@ -12,12 +12,26 @@ import {
   MatchPhase,
   NetMsg,
   parseMatchSettings,
+  rankForXp,
   type PingMessage,
+  type TeamMessage,
+  type QuickChatRequest,
+  type SpawnChoiceRequest,
   PROTOCOL_VERSION,
   RECONNECT_SECONDS,
   STEP_MS,
   ticksLeft,
   toMatchRecord,
+  type AccountReward,
+  accountWon,
+  firstWinAvailable,
+  rankUps,
+  type MatchResult,
+  withFirstWin,
+  GUEST_PROGRESS,
+  type RewardMessage,
+  roundRewards,
+  withReward,
 } from '@tanks/shared';
 import { type GameAccount, type MatchReporter, verifyToken } from './accounts';
 import { type ActiveConfig, type AdminLink, ConfigStore } from './config';
@@ -79,13 +93,18 @@ export class BattleRoom extends Room {
   /** Posts finished rounds to the admin; null = no match history. */
   static reporter: MatchReporter | null = null;
 
-  override onCreate(options: JoinOptions = {}): void {
+  override async onCreate(options: JoinOptions = {}): Promise<void> {
     if (options.protocol !== PROTOCOL_VERSION) throw protocolError(options.protocol);
     const parsed = parseMatchSettings(options.settings ?? defaultMatchSettings());
     if (!parsed.ok) throw new Error(`Invalid battle settings: ${parsed.error}`);
     const seed = Number.isInteger(options.seed) && options.seed! > 0 ? options.seed! >>> 0 : newSeed();
+    // bot ranks follow the creator's rank, fixed now (never what the client claims; guest = 1)
+    const creator = await verifyToken(BattleRoom.admin, options.token);
     const active = BattleRoom.store.active;
-    this.match = new Match({ settings: parsed.settings, seed, config: active.config, configVersion: active.version });
+    const creatorRank = creator ? rankForXp(active.config.progression, creator.progress.xp) : 1;
+    // "bots as at rank N" is a dev switch: only an admin's battle keeps it
+    const botSkillRank = creator?.role === 'admin' ? parsed.settings.botSkillRank : undefined;
+    this.match = new Match({ settings: { ...parsed.settings, creatorRank, botSkillRank }, seed, config: active.config, configVersion: active.version, drops: true });
     this.maxClients = this.match.slots.length;
     this.unsubscribe = BattleRoom.store.subscribe((c) => (this.pendingConfig = c));
     BattleRoom.rooms.add(this);
@@ -97,6 +116,23 @@ export class BattleRoom extends Room {
       if (!this.match.requestLoadout(client.sessionId, msg?.hullId, msg?.weaponId)) {
         console.warn(`[room ${this.roomId}] rejected loadout ${JSON.stringify(msg)?.slice(0, 80)}: unknown hull / turret id`);
       }
+      if (msg?.paintId !== undefined) this.match.requestPaint(client.sessionId, msg.paintId);
+    });
+    this.onMessage(NetMsg.Team, (client: Client, msg: Partial<TeamMessage> | undefined) => {
+      // results screen only (Match refuses mid-round); the answer is the team for the next round
+      const team = this.match.requestTeam(client.sessionId, msg?.team);
+      if (team >= 0) client.send(NetMsg.TeamChoice, { team } satisfies TeamMessage);
+    });
+    this.onMessage(NetMsg.QuickChat, (client: Client, msg: Partial<QuickChatRequest> | undefined) => {
+      // Match validates the phrase and rate limits; only the author's team hears it
+      const said = this.match.quickChat(client.sessionId, msg?.phrase);
+      if (!said) return;
+      const audience = new Set(this.match.chatAudience(said).map((p) => p.id));
+      for (const c of this.clients) if (audience.has(c.sessionId)) c.send(NetMsg.QuickChatEvent, said);
+    });
+    this.onMessage(NetMsg.SpawnChoice, (client: Client, msg: Partial<SpawnChoiceRequest> | undefined) => {
+      // control points: the wish is kept on the tank, checked again at the respawn (Match / sim)
+      this.match.spawnChoice(client.sessionId, msg?.point);
     });
     this.onMessage(NetMsg.Ping, (client: Client, msg: Partial<PingMessage> | undefined) => {
       client.send(NetMsg.Pong, { t: typeof msg?.t === 'number' ? msg.t : 0 });
@@ -108,8 +144,8 @@ export class BattleRoom extends Room {
     this.ticker.start();
     const s = parsed.settings;
     console.log(
-      `[${this.roomId}] created "${s.name}": ${s.mode} on ${s.mapId}, ${s.botsPerTeam}/team, bots ${s.botDifficulty}, ` +
-        `kills ${s.killLimit ?? '-'}, time ${s.timeLimitMs ? s.timeLimitMs / 60000 + ' min' : '-'}, seed ${seed}`,
+      `[${this.roomId}] created "${s.name}": ${s.mode} on ${s.mapId}, ${s.botsPerTeam}/team, bot rank ~${creatorRank}${botSkillRank ? ` (skill of rank ${botSkillRank})` : ''}, ` +
+        `kills ${s.killLimit ?? '-'}, captures ${s.captureLimit ?? '-'}, points ${s.pointLimit ?? '-'}, time ${s.timeLimitMs ? s.timeLimitMs / 60000 + ' min' : '-'}, seed ${seed}`,
     );
   }
 
@@ -124,9 +160,14 @@ export class BattleRoom extends Room {
     const p = this.match.join(client.sessionId, {
       name: cleanPlayerName(account ? account.name : options.name),
       accountId: account?.id ?? null,
+      // ownership is enforced in Match (join + every loadout message): guests get the starter kit
+      progress: account ? account.progress : GUEST_PROGRESS,
       team: typeof options.team === 'number' ? options.team : undefined,
+      guestId: !account && typeof options.guestId === 'string' ? options.guestId.slice(0, 64) : undefined,
       hullId: typeof options.hullId === 'string' ? options.hullId : undefined,
       weaponId: typeof options.weaponId === 'string' ? options.weaponId : undefined,
+      // cosmetic, but still only an owned paint (else the default one)
+      paintId: typeof options.paintId === 'string' ? options.paintId : account?.garage?.paintId,
     });
     if (!p) throw new Error('The battle is full');
     this.emptyTimer?.clear();
@@ -180,7 +221,8 @@ export class BattleRoom extends Room {
     const m = this.match;
     const s = m.settings;
     const left = s.timeLimitMs === undefined ? null : Math.round(ticksLeft(m.state, s, m.world.tick) * STEP_MS);
-    const key = `${m.state.score[0]}:${m.state.score[1]}:${m.state.phase}:${m.playerCount}:${m.seed}`;
+    const teams = m.teamCounts();
+    const key = `${m.state.score[0]}:${m.state.score[1]}:${m.state.phase}:${teams[0].humans}:${teams[1].humans}:${m.seed}`;
     if (!force && key === this.metaKey && this.metaTicks < METADATA_EVERY_TICKS) return;
     this.metaKey = key;
     this.metaTicks = 0;
@@ -190,8 +232,10 @@ export class BattleRoom extends Room {
       mapId: s.mapId,
       mode: s.mode,
       killLimit: s.killLimit ?? null,
+      captureLimit: s.captureLimit ?? null,
+      pointLimit: s.pointLimit ?? null,
       timeLimitMs: s.timeLimitMs ?? null,
-      botDifficulty: s.botDifficulty,
+      botRank: s.creatorRank ?? 1,
       botsPerTeam: s.botsPerTeam,
       score: [m.state.score[0], m.state.score[1]],
       phase: m.state.phase,
@@ -199,6 +243,7 @@ export class BattleRoom extends Room {
       updatedAt: Date.now(),
       humans: m.playerCount,
       seats: m.slots.length,
+      teams,
     };
     void this.setMetadata(meta);
   }
@@ -207,7 +252,47 @@ export class BattleRoom extends Room {
     console.log(`[${this.roomId}] ${client.sessionId} ${what} (${this.match.playerCount}/${this.match.slots.length} players)`);
   }
 
-  /** Results are over: same settings, new seed, everyone keeps team and garage. */
+  /**
+   * Every signed-in player still here learns their round reward at once (the
+   * admin credits the same numbers when the round is posted); the room keeps
+   * the new totals, so the next round shows the new rank and allows newly
+   * free items.
+   */
+  private sendRewards(m: Match, r: MatchResult, rewards: readonly AccountReward[], now: number): void {
+    const prog = m.world.config.progression;
+    for (const client of this.clients) {
+      const p = m.players.get(client.sessionId);
+      const accountId = p?.stats.accountId ?? null;
+      if (!p || accountId === null || !p.progress) continue;
+      const base = rewards.find((x) => x.accountId === accountId) ?? { accountId, xp: 0, crystals: 0, boxCrystals: 0 };
+      // first win of the day: the same rule the admin applies when the round is posted (it decides for real)
+      const firstWin =
+        (base.xp > 0 || base.crystals > 0) &&
+        prog.firstWinMultiplier > 1 &&
+        accountWon(r, accountId) &&
+        firstWinAvailable(p.progress.lastWinBonusAt, now, prog.dayTimeZone);
+      const rw = firstWin ? withFirstWin(prog, base) : base;
+      // supply drop crystals: on top, never multiplied
+      const next = { ...withReward(p.progress, { xp: rw.xp, crystals: rw.crystals + (base.boxCrystals ?? 0) }), lastWinBonusAt: firstWin ? now : (p.progress.lastWinBonusAt ?? null) };
+      // rank rewards: paid by the admin in the same transaction as the round
+      const ups = rankUps(prog, p.progress.xp, next.xp);
+      for (const u of ups) next.crystals += u.crystals;
+      m.setProgress(p.id, next);
+      const msg: RewardMessage = {
+        xp: rw.xp,
+        crystals: rw.crystals,
+        ...(base.boxCrystals ? { boxCrystals: base.boxCrystals } : {}),
+        totalXp: next.xp,
+        totalCrystals: next.crystals,
+        firstWin,
+        lastWinBonusAt: next.lastWinBonusAt,
+        ...(ups.length ? { rankUps: ups } : {}),
+      };
+      client.send(NetMsg.Reward, msg);
+    }
+  }
+
+  /** Results are over: same settings, new seed, everyone keeps garage and team (or the one picked on the results screen). */
   private restart(): void {
     const prev = this.match;
     this.match = prev.nextRound(newSeed());
@@ -290,9 +375,12 @@ export class BattleRoom extends Room {
         `[${this.roomId}] round over: ${r.winner < 0 ? 'draw' : `team ${r.winner} wins`} ${r.score[0]}:${r.score[1]} ` +
           `in ${(r.durationMs / 1000).toFixed(0)} s (config ${r.configVersion})`,
       );
+      const rewards = roundRewards(m.world.config.progression, r);
+      const endedAt = Date.now();
+      this.sendRewards(m, r, rewards, endedAt);
       // Rounds nobody human played (an emptied battle running out) are not history.
       if (BattleRoom.reporter && r.participants.some((x) => !x.bot)) {
-        void BattleRoom.reporter.report(toMatchRecord(`${this.roomId}:${r.seed}:${r.startTick}`, this.roomId, Date.now(), r));
+        void BattleRoom.reporter.report(toMatchRecord(`${this.roomId}:${r.seed}:${r.startTick}`, this.roomId, endedAt, r, rewards));
       }
     }
     if (m.snapshotDue()) {

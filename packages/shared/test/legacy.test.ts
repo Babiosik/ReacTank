@@ -4,6 +4,10 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   createDefaultConfig,
+  HULLS,
+  LEGACY_HULL_IDS,
+  LEGACY_HULL_NAMES,
+  migrateHullId,
   findLegacyTraces,
   LEGACY_SOUND_IDS,
   LEGACY_TRACE_ALLOWED,
@@ -19,7 +23,7 @@ import {
 } from '../src';
 
 const IDS = Object.keys(WEAPONS);
-const DEFAULTS = { hullId: 'medium', weaponId: IDS[0]! };
+const DEFAULTS = { hullId: 'kharakternyk', weaponId: IDS[0]! };
 
 describe('legacy aliases (stage 8.0 turret rename)', () => {
   it('maps every old id to an existing new one, keeping the key order 1..8', () => {
@@ -69,12 +73,48 @@ describe('legacy aliases (stage 8.0 turret rename)', () => {
 
   it('client loadout: old id migrates, unknown / corrupt -> defaults without a crash', () => {
     const parse = (raw: string | null) => parseStoredLoadout(raw, PLAYABLE_HULLS, IDS, DEFAULTS);
-    expect(parse(JSON.stringify({ hullId: 'heavy', weaponId: 'isida' }))).toEqual({ hullId: 'heavy', weaponId: 'mavka', migrated: true });
-    expect(parse(JSON.stringify({ hullId: 'light', weaponId: 'vii' }))).toEqual({ hullId: 'light', weaponId: 'vii', migrated: false });
+    expect(parse(JSON.stringify({ hullId: 'heavy', weaponId: 'isida' }))).toEqual({ hullId: 'velet', weaponId: 'mavka', migrated: true });
+    expect(parse(JSON.stringify({ hullId: 'light', weaponId: 'vii' }))).toEqual({ hullId: 'vovkulaka', weaponId: 'vii', migrated: true });
+    expect(parse(JSON.stringify({ hullId: 'tur', weaponId: 'vii' }))).toEqual({ hullId: 'tur', weaponId: 'vii', migrated: false });
     expect(parse(JSON.stringify({ hullId: 'tank9000', weaponId: 'bfg' }))).toEqual({ ...DEFAULTS, migrated: true });
     expect(parse('{not json')).toEqual({ ...DEFAULTS, migrated: true });
     expect(parse('null')).toEqual({ ...DEFAULTS, migrated: true });
     expect(parse(null)).toEqual({ ...DEFAULTS, migrated: false });
+  });
+});
+
+describe('legacy aliases (stage 10b hull rename)', () => {
+  it('maps old hull ids to the matching new ones', () => {
+    expect(LEGACY_HULL_IDS).toEqual({ light: 'vovkulaka', medium: 'kharakternyk', heavy: 'velet' });
+    expect(migrateHullId('medium')).toBe('kharakternyk');
+    expect(migrateHullId('otaman')).toBe('otaman');
+    expect(migrateHullId('tank9000')).toBeUndefined();
+  });
+
+  it('migrateConfigJson: old hull keys renamed with values kept, new hulls added in order; idempotent', () => {
+    const cur = createDefaultConfig();
+    const oldByNew = Object.fromEntries(Object.entries(LEGACY_HULL_IDS).map(([o, n]) => [n, o]));
+    const hulls: Record<string, unknown> = {};
+    // a pre-10b version: only light / medium / heavy + dummy, no turret mount fields
+    for (const [id, h] of Object.entries(cur.hulls)) {
+      const old = oldByNew[id];
+      if (!old && id !== 'dummy') continue;
+      const { turretMountX: _x, turretMountHeight: _h, ...rest } = h;
+      hulls[old ?? id] = { ...rest, id: old ?? id, name: old ? LEGACY_HULL_NAMES[Object.keys(LEGACY_HULL_IDS).indexOf(old)] : h.name, maxHp: h.maxHp + 5 };
+    }
+    const old = { ...cur, hulls };
+    const rejected = parseGameConfig(old);
+    expect(rejected.ok).toBe(false);
+    if (!rejected.ok) expect(rejected.errors).toEqual([expect.stringMatching(/^hulls: unknown hull ids \[light,medium,heavy\]/)]);
+    const migrated = migrateConfigJson(old);
+    const r = parseGameConfig(migrated);
+    expect(r.ok, JSON.stringify(r)).toBe(true);
+    expect(Object.keys(migrated.hulls)).toEqual(Object.keys(HULLS));
+    if (!r.ok) return;
+    expect([r.config.hulls.velet!.name, r.config.hulls.velet!.maxHp]).toEqual([HULLS.velet!.name, HULLS.velet!.maxHp + 5]);
+    expect(r.config.hulls.velet!.turretMountHeight).toBe(HULLS.velet!.turretMountHeight);
+    expect(r.config.hulls.tur).toEqual(HULLS.tur);
+    expect(migrateConfigJson(migrated)).toBe(migrated);
   });
 });
 
@@ -101,6 +141,9 @@ describe('no traces of the old turret ids', () => {
     expect(findLegacyTraces('a.ts', `const w = 'isida';\nok\nx.rail = 1\n${LEGACY_WEAPON_NAMES[0]}`).map((p) => p.split(':')[1])).toEqual(['1', '1', '3', '4']); // 'isida' = id + name
     expect(findLegacyTraces('a.md', 'rail tracks, freezing cold, thunderstorm')).toEqual([]);
     expect(findLegacyTraces(LEGACY_TRACE_ALLOWED[0]!, "'isida'")).toEqual([]);
+    // hull ids: only where they are hull ids (quality 'medium' is fine)
+    const hullHits = findLegacyTraces('a.ts', "addTank(w, { hullId: 'medium' })\nquality: 'medium'\nc.hulls.heavy.maxHp\nownsItem(c, p, 'hull', 'light')\nname: 'Важкий'");
+    expect(hullHits.map((p) => p.split(':')[1])).toEqual(['1', '3', '4', '5']);
   });
 
   it('the repo mentions old ids and names only in aliases and migrations', () => {

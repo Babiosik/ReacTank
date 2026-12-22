@@ -15,16 +15,20 @@ import {
   sightPoint,
   STEP_MS,
   stepWorld,
-  TEAM_BOTS,
+  TEAM_RED,
   TEAM_DUMMY,
-  TEAM_PLAYERS,
+  TEAM_BLUE,
   terrainLineClear,
   TICK_RATE,
   updateBots,
+  BOT_FEATURES,
+  thinkInterval,
+  type BotProfile,
   type GameConfig,
   type TankState,
   type World,
 } from '../src';
+import { botProfile } from './bot-helpers';
 
 // 16x12 cells of 4 m, a wall block in columns 5-6, rows 4-7 (x 20..28, y 16..32).
 const COVER = [
@@ -57,18 +61,20 @@ function centerVisible(w: World, bot: TankState, t: TankState): boolean {
  * current sighting began, i.e. the player's center came into view (ms; -1 =
  * the player was not visible).
  */
-function peekScenario(profileId: string, cfg: GameConfig = createDefaultConfig()) {
+function peekScenario(profileId: string, cfg: GameConfig = createDefaultConfig(), tweak?: (p: BotProfile) => void) {
   const w = createWorld(cfg, parseMap(COVER, 4), 11);
   const sys = createBotSystem(w);
-  const bot = addTank(w, { team: TEAM_BOTS, hullId: 'medium', weaponId: 'kotyhoroshko', spawn: { x: 52, y: 24, angle: Math.PI } });
-  const brain = addBot(sys, bot, cfg.botProfiles[profileId]!);
+  const bot = addTank(w, { team: TEAM_RED, hullId: 'kharakternyk', weaponId: 'kotyhoroshko', spawn: { x: 52, y: 24, angle: Math.PI } });
+  const brain = addBot(sys, bot, botProfile(cfg, profileId));
+  tweak?.(brain.profile);
   orderMoveTo(brain, 52, 24); // holds its spot until it has something to fight
-  const player = addTank(w, { team: TEAM_PLAYERS, hullId: 'medium', weaponId: 'kotyhoroshko', spawn: { x: 17, y: 26, angle: -Math.PI / 2 } });
+  const player = addTank(w, { team: TEAM_BLUE, hullId: 'kharakternyk', weaponId: 'kotyhoroshko', spawn: { x: 17, y: 26, angle: -Math.PI / 2 } });
   player.maxHp = player.hp = 1e9; // survive the whole script
 
   // Throttle script (ticks): hide 1 s, drive out, sit in view 2 s, back into cover, hide 2 s, out again.
   const script = (i: number) => (i < 30 ? 0 : i < 90 ? 1 : i < 150 ? 0 : i < 210 ? -1 : i < 270 ? 0 : i < 330 ? 1 : 0);
   let visibleSince = -1;
+  let hidden = 0;
   const pulls: number[] = [];
   let sawSince = -1;
   for (let i = 0; i < 420; i++) {
@@ -77,8 +83,11 @@ function peekScenario(profileId: string, cfg: GameConfig = createDefaultConfig()
     // (the player's input was set before; stepWorld applies both)
     // A sighting starts when the center shows and lasts while the hull stays visible
     // (center or two other sight points: the bot moving can hide the center for a moment).
+    // Out of sight for less than the bot's REACQUIRE window (a flicker), or between two of its thinks
+    // (a slow novice does not notice), is the same sighting.
+    hidden = canSee(w, bot, player) ? 0 : hidden + 1;
     if (visibleSince < 0 && centerVisible(w, bot, player)) visibleSince = i;
-    else if (visibleSince >= 0 && !canSee(w, bot, player)) visibleSince = -1;
+    else if (visibleSince >= 0 && hidden * STEP_MS > Math.max(250, thinkInterval(brain.profile) * STEP_MS)) visibleSince = -1;
     if (bot.input.fire) pulls.push(visibleSince < 0 ? -1 : (i - visibleSince) * STEP_MS);
     if (brain.targetVisible && sawSince < 0) sawSince = i;
     stepWorld(w);
@@ -89,8 +98,8 @@ function peekScenario(profileId: string, cfg: GameConfig = createDefaultConfig()
 describe('bot line of sight', () => {
   it('a corner of the hull peeking out of cover is not "seen"; the center (or two points) is', () => {
     const w = createWorld(createDefaultConfig(), parseMap(COVER, 4), 1);
-    const bot = addTank(w, { team: TEAM_BOTS, hullId: 'medium', weaponId: 'kotyhoroshko', spawn: { x: 52, y: 24, angle: Math.PI } });
-    const p = addTank(w, { team: TEAM_PLAYERS, hullId: 'medium', weaponId: 'kotyhoroshko', spawn: { x: 17, y: 14.2, angle: -Math.PI / 2 } });
+    const bot = addTank(w, { team: TEAM_RED, hullId: 'kharakternyk', weaponId: 'kotyhoroshko', spawn: { x: 52, y: 24, angle: Math.PI } });
+    const p = addTank(w, { team: TEAM_BLUE, hullId: 'kharakternyk', weaponId: 'kotyhoroshko', spawn: { x: 17, y: 14.2, angle: -Math.PI / 2 } });
     // Center hidden, the front of the hull out in the open.
     expect(centerVisible(w, bot, p)).toBe(false);
     expect(canSee(w, bot, p)).toBe(false);
@@ -100,7 +109,7 @@ describe('bot line of sight', () => {
 
   it('normal bot: never shoots before reactionMs has passed since the player\'s center came into view', () => {
     const { pulls } = peekScenario('normal');
-    const reaction = createDefaultConfig().botProfiles.normal!.reactionMs;
+    const reaction = botProfile(createDefaultConfig(), 'normal').reactionMs;
     console.log(`normal: ${pulls.length} trigger ticks, earliest ${Math.min(...pulls).toFixed(0)} ms after the center showed (reaction ${reaction} ms)`);
     expect(pulls.length).toBeGreaterThan(0);
     // Includes the second peek: re-acquiring the same target waits for the reaction again,
@@ -110,17 +119,16 @@ describe('bot line of sight', () => {
 
   it('easy bot: same rules', () => {
     const { pulls } = peekScenario('easy');
-    const reaction = createDefaultConfig().botProfiles.easy!.reactionMs;
+    const reaction = botProfile(createDefaultConfig(), 'easy').reactionMs;
     expect(pulls.length).toBeGreaterThan(0);
     for (const ms of pulls) expect(ms).toBeGreaterThanOrEqual(reaction);
   });
 
-  it('hard bot with prefire off follows the same rules', () => {
+  it('hard bot with prefire (charge feature) off follows the same rules', () => {
     const cfg = createDefaultConfig();
-    cfg.botProfiles.hard!.prefire = false;
-    const { pulls } = peekScenario('hard', cfg);
+    const { pulls } = peekScenario('hard', cfg, (p) => (p.features &= ~(1 << BOT_FEATURES.indexOf('charge'))));
     expect(pulls.length).toBeGreaterThan(0);
-    for (const ms of pulls) expect(ms).toBeGreaterThanOrEqual(cfg.botProfiles.hard!.reactionMs);
+    for (const ms of pulls) expect(ms).toBeGreaterThanOrEqual(botProfile(cfg, 'hard').reactionMs);
   });
 
   /** The target just ducked behind the block; the spot where it vanished is in the bot's view. */
@@ -128,9 +136,9 @@ describe('bot line of sight', () => {
     const cfg = createDefaultConfig();
     const w = createWorld(cfg, parseMap(COVER, 4), 3);
     const sys = createBotSystem(w);
-    const bot = addTank(w, { team: TEAM_BOTS, hullId: 'medium', weaponId: 'kotyhoroshko', spawn: { x: 52, y: 24, angle: Math.PI } });
-    const brain = addBot(sys, bot, cfg.botProfiles[profileId]!);
-    const player = addTank(w, { team: TEAM_PLAYERS, hullId: 'medium', weaponId: 'kotyhoroshko', spawn: { x: 17, y: 18, angle: -Math.PI / 2 } });
+    const bot = addTank(w, { team: TEAM_RED, hullId: 'kharakternyk', weaponId: 'kotyhoroshko', spawn: { x: 52, y: 24, angle: Math.PI } });
+    const brain = addBot(sys, bot, botProfile(cfg, profileId));
+    const player = addTank(w, { team: TEAM_BLUE, hullId: 'kharakternyk', weaponId: 'kotyhoroshko', spawn: { x: 17, y: 18, angle: -Math.PI / 2 } });
     expect(canSee(w, bot, player)).toBe(false);
     brain.target = player;
     brain.lastSeenX = 17;
@@ -167,9 +175,9 @@ function hitRatio(profileId: string, weaponId: string, cfg: GameConfig): number 
   for (let seed = 1; seed <= 8; seed++) {
     const w = createWorld(JSON.parse(JSON.stringify(cfg)) as GameConfig, parseMap(OPEN, 4), seed);
     const sys = createBotSystem(w);
-    const t = addTank(w, { team: TEAM_BOTS, hullId: 'medium', weaponId, spawn: { x: 8, y: 16, angle: 0 } });
-    orderMoveTo(addBot(sys, t, w.config.botProfiles[profileId]!), 8, 16);
-    const d = addTank(w, { team: TEAM_DUMMY, hullId: 'light', weaponId: 'kotyhoroshko', spawn: { x: 52, y: 16, angle: Math.PI / 2 } });
+    const t = addTank(w, { team: TEAM_RED, hullId: 'kharakternyk', weaponId, spawn: { x: 8, y: 16, angle: 0 } });
+    orderMoveTo(addBot(sys, t, botProfile(w.config, profileId)), 8, 16);
+    const d = addTank(w, { team: TEAM_DUMMY, hullId: 'vovkulaka', weaponId: 'kotyhoroshko', spawn: { x: 52, y: 16, angle: Math.PI / 2 } });
     d.maxHp = d.hp = 1e9;
     for (let i = 0; i < 25 * TICK_RATE; i++) {
       setInput(d, { ...createInput(), throttle: Math.floor(i / 45) % 2 ? 1 : -1 });
@@ -191,7 +199,7 @@ describe('horizontal auto-aim does not turn easy bots into snipers', () => {
     const now = createDefaultConfig();
     const before = createDefaultConfig();
     for (const wc of Object.values(before.weapons)) delete wc.autoAimYaw;
-    before.botProfiles.easy!.aimErrorRad = (6 * Math.PI) / 180;
+    before.botSkill.params.aimErrorRad.novice = (6 * Math.PI) / 180;
     const a = hitRatio('easy', 'kotyhoroshko', now);
     const b = hitRatio('easy', 'kotyhoroshko', before);
     const normal = hitRatio('normal', 'kotyhoroshko', now);

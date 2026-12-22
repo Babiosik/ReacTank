@@ -8,6 +8,7 @@ import {
   diffConfigs,
   dpsByRange,
   GameConfigSchema,
+  hullBalance,
   isTtkOutlier,
   parseGameConfig,
   parseMap,
@@ -49,12 +50,13 @@ describe('config schema', () => {
     ['cone without angle', (c: GameConfig) => delete c.weapons.karachun!.coneAngle, 'weapons.karachun.coneAngle'],
     ['cannon with no reload', (c: GameConfig) => (c.weapons.perun!.reloadMs = 0), 'weapons.perun.reloadMs'],
     ['slow factor above 1', (c: GameConfig) => (c.weapons.karachun!.onHit = [{ slow: 1.5, ms: 500 }]), 'weapons.karachun.onHit'],
-    ['zero HP hull', (c: GameConfig) => (c.hulls.light!.maxHp = 0), 'hulls.light.maxHp'],
-    ['fractional HP', (c: GameConfig) => (c.hulls.light!.maxHp = 10.5), 'hulls.light.maxHp'],
-    ['bot reaction below zero', (c: GameConfig) => (c.botProfiles.easy!.reactionMs = -1), 'botProfiles.easy.reactionMs'],
-    ['aggression above 1', (c: GameConfig) => (c.botProfiles.hard!.aggression = 2), 'botProfiles.hard.aggression'],
+    ['zero HP hull', (c: GameConfig) => (c.hulls.vovkulaka!.maxHp = 0), 'hulls.vovkulaka.maxHp'],
+    ['fractional HP', (c: GameConfig) => (c.hulls.vovkulaka!.maxHp = 10.5), 'hulls.vovkulaka.maxHp'],
+    ['bot reaction below zero', (c: GameConfig) => (c.botSkill.params.reactionMs.novice = -1), 'botSkill.params.reactionMs.novice'],
+    ['bot reset above 1', (c: GameConfig) => (c.botSkill.resetFraction = 2), 'botSkill.resetFraction'],
+    ['bot feature after the last rank', (c: GameConfig) => (c.progression.ranks = c.progression.ranks.slice(0, 20)), 'botSkill.features.grouping'],
     ['unknown field', (c: GameConfig) => ((c.weapons.kotyhoroshko as Record<string, unknown>).armor = 3), 'weapons.kotyhoroshko'],
-    ['id differs from its key', (c: GameConfig) => (c.hulls.light!.id = 'lite'), 'hulls.light.id'],
+    ['id differs from its key', (c: GameConfig) => (c.hulls.vovkulaka!.id = 'lite'), 'hulls.vovkulaka.id'],
   ])('rejects %s', (_label, fn, path) => {
     const errors = errorsOf(mutate(fn));
     expect(errors.length).toBeGreaterThan(0);
@@ -64,8 +66,6 @@ describe('config schema', () => {
   it('ids are fixed: no new, missing or reordered entries', () => {
     const extra = mutate((c) => (c.weapons.laser = { ...c.weapons.kotyhoroshko!, id: 'laser' }));
     expect(errorsOf(extra)[0]).toMatch(/^weapons: unknown turret ids \[laser\]/);
-    const missing = mutate((c) => delete c.botProfiles.hard);
-    expect(errorsOf(missing)[0]).toMatch(/^botProfiles:/);
     const c = createDefaultConfig();
     const [first, ...rest] = Object.keys(c.hulls);
     const reordered = { ...c, hulls: Object.fromEntries([...rest, first!].map((k) => [k, c.hulls[k]!])) };
@@ -77,13 +77,13 @@ describe('applyConfig (hot reload)', () => {
   it('keeps the HP ratio, follows the new hull shape and resets weapon state', () => {
     const map = parseMap(['#######', '#.....#', '#.....#', '#######'], 4);
     const world = createWorld(createDefaultConfig(), map, 1);
-    const t = addTank(world, { team: 0, hullId: 'light', weaponId: 'karachun', spawn: { x: 10, y: 6, angle: 0 } });
+    const t = addTank(world, { team: 0, hullId: 'vovkulaka', weaponId: 'karachun', spawn: { x: 10, y: 6, angle: 0 } });
     t.hp = 70; // half of 140
     t.energy = 10;
     t.overheated = true;
     const next = createDefaultConfig();
-    next.hulls.light!.maxHp = 200;
-    next.hulls.light!.length = 4;
+    next.hulls.vovkulaka!.maxHp = 200;
+    next.hulls.vovkulaka!.length = 4;
     applyConfig(world, next);
     expect(world.config).toBe(next);
     expect([t.maxHp, t.hp]).toEqual([200, 100]);
@@ -134,7 +134,9 @@ describe('balance analytics', () => {
     expect(m.weapons).toEqual(Object.keys(c.weapons));
     expect(m.hulls).toEqual([...PLAYABLE_HULLS]);
     expect(m.seconds).toHaveLength(m.weapons.length);
-    for (const row of m.seconds) for (let j = 1; j < row.length; j++) expect(row[j]).toBeGreaterThanOrEqual(row[j - 1]!);
+    // columns ordered by HP: every turret needs longer against a tougher hull
+    const byHp = m.hullHp.map((hp, j) => [hp, j] as const).sort((a, b) => a[0] - b[0]);
+    for (const row of m.seconds) for (let k = 1; k < byHp.length; k++) expect(row[byHp[k]![1]]).toBeGreaterThanOrEqual(row[byHp[k - 1]![1]]!);
     expect(isTtkOutlier(1)).toBe(false);
     expect(isTtkOutlier(1.6)).toBe(true);
     expect(isTtkOutlier(0.6)).toBe(true);
@@ -144,6 +146,17 @@ describe('balance analytics', () => {
     const b = ttkMatrix(buffed, PLAYABLE_HULLS);
     const i = b.weapons.indexOf('kotyhoroshko');
     expect(b.skew[i]!.every((s) => isTtkOutlier(s))).toBe(true);
+  });
+
+  it('hull balance (stage 10b): no hull is an outlier or dominated, at M0 and fully modded', () => {
+    for (const hullLevel of [0, 3]) {
+      const rows = hullBalance(c, PLAYABLE_HULLS, { weaponLevel: hullLevel, hullLevel });
+      expect(rows.map((r) => r.id)).toEqual([...PLAYABLE_HULLS]);
+      for (const r of rows) {
+        expect(isTtkOutlier(r.index, 1.25), `${r.id} index ${r.index.toFixed(2)}`).toBe(false);
+        expect(r.dominatedBy, r.id).toBeNull();
+      }
+    }
   });
 
   it('DPS by range drops to zero beyond each weapon reach', () => {
@@ -163,9 +176,9 @@ describe('diffConfigs', () => {
     b.weapons.kotyhoroshko!.reloadMs = 900;
     b.weapons.kotyhoroshko!.onHit = [{ damage: 35 }];
     delete b.weapons.vii!.autoAimYaw;
-    b.hulls.heavy!.maxHp = 400;
+    b.hulls.velet!.maxHp = 400;
     expect(diffConfigs(a, b)).toEqual([
-      { path: 'hulls.heavy.maxHp', before: a.hulls.heavy!.maxHp, after: 400 },
+      { path: 'hulls.velet.maxHp', before: a.hulls.velet!.maxHp, after: 400 },
       { path: 'weapons.kotyhoroshko.reloadMs', before: 1000, after: 900 },
       { path: 'weapons.kotyhoroshko.onHit', before: [{ damage: 30 }], after: [{ damage: 35 }] },
       { path: 'weapons.vii.autoAimYaw', before: a.weapons.vii!.autoAimYaw, after: undefined },

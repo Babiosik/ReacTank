@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { MAPS, MODE_NAMES, TEAM_NAMES, type GameConfig, type ModeId } from '@tanks/shared';
+import { MAPS, MODE_NAMES, type GameConfig, type ModeId } from '@tanks/shared';
+import { MapThumb } from './MapThumb';
 import type { BattleListing, LobbyClient } from '../net/LobbyClient';
 import { formatClock } from '../ui/Hud';
 
@@ -7,7 +8,8 @@ interface Props {
   lobby: LobbyClient;
   config: GameConfig;
   disabled: boolean;
-  onJoin: (roomId: string, team?: number) => void;
+  /** «Приєднатися»: the lobby opens the team dialog (JoinDialog) for this room. */
+  onPick: (roomId: string) => void;
   onCreate: () => void;
 }
 
@@ -22,14 +24,19 @@ function goal(b: BattleListing): string {
   const m = b.metadata;
   const parts: string[] = [];
   if (m.killLimit !== null) parts.push(`${m.killLimit} вбивств`);
+  if (m.captureLimit != null) parts.push(`${m.captureLimit} захоплень`);
+  if (m.pointLimit != null) parts.push(`${m.pointLimit} очок`);
   if (m.timeLimitMs !== null) parts.push(`${Math.round(m.timeLimitMs / 60000)} хв`);
   return parts.join(' / ');
 }
 
-/** Realtime list of battles on the server; join with an optional team preference. */
-export function BattleList({ lobby, config, disabled, onJoin, onCreate }: Props) {
+/**
+ * Realtime list of battles on the server. «Приєднатися» only reports the
+ * room: the team dialog must not render in here, because `.panel` has a
+ * clip-path that clips (and makes unclickable) even a fixed-position modal.
+ */
+export function BattleList({ lobby, config, disabled, onPick, onCreate }: Props) {
   const [now, setNow] = useState(() => performance.now());
-  const [team, setTeam] = useState<number | undefined>(undefined);
   useEffect(() => {
     const t = setInterval(() => setNow(performance.now()), 1000);
     return () => clearInterval(t);
@@ -43,14 +50,6 @@ export function BattleList({ lobby, config, disabled, onJoin, onCreate }: Props)
         <span className={`server-status ${lobby.status}`}>
           {lobby.status === 'online' ? 'сервер на звʼязку' : lobby.status === 'connecting' ? 'підключення…' : 'сервер недоступний — лише офлайн'}
         </span>
-        <label className="field inline">
-          Команда
-          <select value={team ?? ''} onChange={(e) => setTeam(e.target.value === '' ? undefined : Number(e.target.value))}>
-            <option value="">Авто (де менше людей)</option>
-            <option value="0">{TEAM_NAMES[0]}</option>
-            <option value="1">{TEAM_NAMES[1]}</option>
-          </select>
-        </label>
         <button className="btn primary" disabled={disabled} onClick={onCreate}>
           Створити бій
         </button>
@@ -80,7 +79,10 @@ export function BattleList({ lobby, config, disabled, onJoin, onCreate }: Props)
               return (
                 <tr key={b.roomId}>
                   <td className="name">{m.name}</td>
-                  <td>{MAPS[m.mapId]?.name ?? m.mapId}</td>
+                  <td className="map-cell">
+                    <MapThumb mapId={m.mapId} className="small" />
+                    {MAPS[m.mapId]?.name ?? m.mapId}
+                  </td>
                   <td>{MODE_NAMES[m.mode as ModeId] ?? m.mode}</td>
                   <td>{goal(b)}</td>
                   <td className="score">
@@ -88,10 +90,10 @@ export function BattleList({ lobby, config, disabled, onJoin, onCreate }: Props)
                   </td>
                   <td>{timeLeft(b, now)}</td>
                   <td>
-                    {m.humans}/{m.seats} <small>· боти {config.botProfiles[m.botDifficulty]?.name.toLowerCase() ?? m.botDifficulty}</small>
+                    <span className="team0">{m.teams[0].humans}</span>+<span className="team1">{m.teams[1].humans}</span>/{m.seats} <small>· боти ~{m.botRank} зв.</small>
                   </td>
                   <td>
-                    <button className="btn" disabled={disabled || full} onClick={() => onJoin(b.roomId, team)}>
+                    <button className="btn" disabled={disabled || full} onClick={() => onPick(b.roomId)}>
                       {full ? 'Повний' : 'Приєднатися'}
                     </button>
                   </td>

@@ -97,4 +97,9 @@ export class Graphics {
   get blobShadows(): boolean {
     return QUALITY_PRESETS[this.level].shadows === 'blob';
   }
+
+  /** Glowing effects (supply drop light pillars): every preset but low. */
+  get glow(): boolean {
+    return QUALITY_PRESETS[this.level].materials !== 'lambert';
+  }
 }

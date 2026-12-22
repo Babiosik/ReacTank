@@ -1,9 +1,9 @@
 import { STEP_MS } from '../constants';
 import { kdRatio } from './scoring';
-import { segmentTicks, type MatchResult, type ParticipantStats, type StatCounters } from './stats';
+import { segmentTicks, type DropCounts, type MatchResult, type ParticipantStats, type StatCounters } from './stats';
 
 /** A participant as stored / posted: rounds recorded before scoring have no score. */
-export type StoredParticipant = Omit<ParticipantStats, 'score'> & { score?: number };
+export type StoredParticipant = Omit<ParticipantStats, 'score' | 'rank' | 'longestStreak'> & { score?: number; rank?: number; longestStreak?: number };
 
 /**
  * Match-history statistics: pure aggregation over stored rows. The admin
@@ -15,6 +15,9 @@ export type StoredParticipant = Omit<ParticipantStats, 'score'> & { score?: numb
 export interface SegmentRow extends StatCounters {
   hullId: string;
   weaponId: string;
+  /** Modification levels (absent in rounds before stage 9b = 0). */
+  hullLevel?: number;
+  weaponLevel?: number;
   ms: number;
 }
 
@@ -259,6 +262,8 @@ export function participantRow(matchId: number, r: Pick<MatchResult, 'balanceVer
     segments: p.loadouts.map((s, i) => ({
       hullId: s.hullId,
       weaponId: s.weaponId,
+      hullLevel: s.hullLevel ?? 0,
+      weaponLevel: s.weaponLevel ?? 0,
       ms: Math.round(ticks[i]! * STEP_MS),
       kills: s.kills,
       deaths: s.deaths,
@@ -275,4 +280,70 @@ export function mainLoadout(row: PlayerMatchRow): SegmentRow | null {
   let best: SegmentRow | null = null;
   for (const s of row.segments) if (!best || s.ms > best.ms) best = s;
   return best;
+}
+
+// ---- Supply drops (stage 12b) -------------------------------------------------
+
+/** One stored match with drops on: what fell and what accounts got. */
+export interface DropMatchRow {
+  durationMs: number;
+  drops: Record<string, DropCounts>;
+  /** Seat time of signed-in humans in the match, ms (summed over them). */
+  accountMs: number;
+  /** Drop crystals credited to them. */
+  boxCrystals: number;
+}
+
+export interface DropTypeSummary extends DropCounts {
+  id: string;
+  /** Picked up by humans. */
+  humans: number;
+  /** humans / picked (null: none picked). */
+  humanShare: number | null;
+  /** Picked per hour of battle with drops (null: no battle time). */
+  perHour: number | null;
+}
+
+export interface DropSummary {
+  matches: number;
+  /** Battle time with drops on, hours. */
+  hours: number;
+  byType: DropTypeSummary[];
+  /** Crystals credited from drops in total, and per hour of an account's play (null: no account play). */
+  crystals: number;
+  crystalsPerAccountHour: number | null;
+}
+
+/** Drops "humans vs bots" and the drop crystals an account earns per hour (admin Stats, to tune the frequency). */
+export function summarizeDrops(rows: readonly DropMatchRow[]): DropSummary {
+  const by = new Map<string, DropTypeSummary>();
+  let ms = 0;
+  let accountMs = 0;
+  let crystals = 0;
+  for (const r of rows) {
+    ms += r.durationMs;
+    accountMs += r.accountMs;
+    crystals += r.boxCrystals;
+    for (const [id, c] of Object.entries(r.drops)) {
+      const s = by.get(id) ?? { id, picked: 0, bots: 0, expired: 0, humans: 0, humanShare: null, perHour: null };
+      s.picked += c.picked;
+      s.bots += c.bots;
+      s.expired += c.expired;
+      by.set(id, s);
+    }
+  }
+  const hours = ms / 3_600_000;
+  const byType = [...by.values()].map((s) => ({
+    ...s,
+    humans: s.picked - s.bots,
+    humanShare: s.picked > 0 ? (s.picked - s.bots) / s.picked : null,
+    perHour: hours > 0 ? s.picked / hours : null,
+  }));
+  return {
+    matches: rows.length,
+    hours,
+    byType,
+    crystals,
+    crystalsPerAccountHour: accountMs > 0 ? crystals / (accountMs / 3_600_000) : null,
+  };
 }

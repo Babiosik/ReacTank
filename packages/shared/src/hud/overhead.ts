@@ -1,4 +1,5 @@
 import type { WeaponConfig } from '../config';
+import { NEUTRAL_TEAM_COLOR, TEAM_COLORS } from '../mode/rules';
 import type { TankState } from '../sim/types';
 
 /**
@@ -23,19 +24,24 @@ export function showName(t: Readonly<TankState>, viewer: Readonly<TankState>, di
   return t.alive && t.id !== viewer.id && distSq <= maxDist * maxDist;
 }
 
-/** Bar color by HP fraction: green (full) → yellow (half) → red (empty). Writes 0..1 RGB into `out`. */
-export function hpColor<T extends { r: number; g: number; b: number }>(frac: number, out: T): T {
-  const f = Math.min(1, Math.max(0, frac));
-  if (f >= 0.5) {
-    const k = (f - 0.5) * 2; // yellow (1, 0.85) → green (0.25, 0.9)
-    out.r = 1 - 0.75 * k;
-    out.g = 0.85 + 0.05 * k;
-  } else {
-    const k = f * 2; // red (0.95, 0.2) → yellow
-    out.r = 0.95 + 0.05 * k;
-    out.g = 0.2 + 0.65 * k;
-  }
-  out.b = 0.2;
+/** '#rrggbb' → 0..1 RGB (once, at module load). */
+function hexRgb(hex: string): readonly [number, number, number] {
+  const n = parseInt(hex.slice(1), 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
+const TEAM_RGB = TEAM_COLORS.map(hexRgb);
+const NEUTRAL_RGB = hexRgb(NEUTRAL_TEAM_COLOR);
+
+/**
+ * Overhead color of a tank: its team's color (TEAM_COLORS), the same for the
+ * name and the ally HP bar fill and for allies and enemies alike; HP is read
+ * from the bar's length. Writes 0..1 RGB into `out`.
+ */
+export function teamRgb<T extends { r: number; g: number; b: number }>(team: number, out: T): T {
+  const c = TEAM_RGB[team] ?? NEUTRAL_RGB;
+  out.r = c[0];
+  out.g = c[1];
+  out.b = c[2];
   return out;
 }
 

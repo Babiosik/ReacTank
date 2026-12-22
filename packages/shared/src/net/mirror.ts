@@ -1,7 +1,10 @@
 import type { GameConfig } from '../config';
 import { lerp, lerpAngle } from '../math';
-import { parseMap } from '../map';
-import { MAPS } from '../maps';
+import { loadMap } from '../maps';
+import { BUFF_COUNT, setNetBuff } from '../sim/buffs';
+import { DropPhase } from '../sim/drops';
+import { enablePoints } from '../sim/points';
+import { groundHeight } from '../map';
 import type { TankState, World } from '../sim/types';
 import { addTank, createWorld, setLoadout } from '../sim/world';
 import type { NetEvent } from './events';
@@ -16,12 +19,10 @@ import { STEP_MS } from '../constants';
  * own tank) and the renderer reads it like the offline world.
  */
 export function createMirrorWorld(config: GameConfig, welcome: WelcomeMessage): World {
-  const def = MAPS[welcome.mapId];
-  if (!def) throw new Error(`Unknown map '${welcome.mapId}'`);
-  const world = createWorld(config, parseMap(def.rows, def.cellSize), welcome.seed);
-  const spawn = world.map.playerSpawns[0] ?? { x: 0, y: 0, angle: 0 };
+  const world = createWorld(config, loadMap(welcome.map, config.hulls), welcome.seed);
+  const spawn = world.map.zones[0][0] ?? { x: 0, y: 0, angle: 0 };
   for (const t of welcome.tanks) {
-    const tank = addTank(world, { team: t.team, hullId: t.hullId, weaponId: t.weaponId, spawn });
+    const tank = addTank(world, { team: t.team, hullId: t.hullId, weaponId: t.weaponId, hullLevel: t.hullLevel, weaponLevel: t.weaponLevel, spawn });
     tank.id = t.id;
     // Unknown until the first snapshot: dead tanks neither collide nor move.
     tank.alive = false;
@@ -30,16 +31,16 @@ export function createMirrorWorld(config: GameConfig, welcome: WelcomeMessage): 
   return world;
 }
 
-/** Hull / turret change from the network (keeps the network HP). */
-export function applyNetLoadout(world: World, t: TankState, hullId: string, weaponId: string): void {
-  if (t.hullId === hullId && t.weaponId === weaponId) return;
+/** Hull / turret / modification change from the network (keeps the network HP). */
+export function applyNetLoadout(world: World, t: TankState, hullId: string, weaponId: string, hullLevel = 0, weaponLevel = 0): void {
+  if (t.hullId === hullId && t.weaponId === weaponId && t.hullLevel === hullLevel && t.weaponLevel === weaponLevel) return;
   if (!world.config.hulls[hullId] || !world.config.weapons[weaponId]) return;
-  setLoadout(world, t, hullId, weaponId);
+  setLoadout(world, t, hullId, weaponId, hullLevel, weaponLevel);
 }
 
 /** Non-pose state (HP, weapon timers, statuses) from the network. */
 export function applyNetStatus(world: World, t: TankState, n: NetTank): void {
-  applyNetLoadout(world, t, n.hullId, n.weaponId);
+  applyNetLoadout(world, t, n.hullId, n.weaponId, n.hullLevel, n.weaponLevel);
   t.alive = n.alive;
   t.hp = n.hp;
   t.firing = n.firing;
@@ -48,18 +49,40 @@ export function applyNetStatus(world: World, t: TankState, n: NetTank): void {
   t.chargeMs = n.chargeMs;
   t.energy = n.energy;
   t.slowMs = n.slowMs;
+  t.protectMs = n.protectMs;
   t.slowFactor = n.slowFactor;
   t.burnDps = n.burnDps;
   t.beamTargetId = n.beamTargetId;
+  applyNetBuffs(world, t, n);
 }
 
-/** Sets a tank's pose with prev = current (nothing to interpolate locally). */
-export function setNetPose(t: TankState, x: number, y: number, z: number, angle: number, turretAngle: number): void {
+/** Buff slots from the network (multipliers from the config by drop type). */
+export function applyNetBuffs(world: World, t: TankState, n: NetTank): void {
+  for (let s = 0; s < BUFF_COUNT; s++) setNetBuff(world.config, t, s, n.buffType[s]!, n.buffMs[s]!);
+}
+
+/**
+ * Sets a drawn tank's pose with prev = current (nothing to interpolate
+ * locally). Hull pitch / roll (tilt + sway) go into the tilt, sway = 0.
+ */
+export function setNetPose(
+  t: TankState,
+  x: number,
+  y: number,
+  z: number,
+  angle: number,
+  turretAngle: number,
+  pitch: number,
+  roll: number,
+): void {
   t.x = t.prevX = x;
   t.y = t.prevY = y;
   t.z = t.prevZ = z;
   t.angle = t.prevAngle = angle;
   t.turretAngle = t.prevTurretAngle = turretAngle;
+  t.tiltPitch = t.prevPitch = pitch;
+  t.tiltRoll = t.prevRoll = roll;
+  t.swayPitch = t.swayRoll = t.swayPitchVel = t.swayRollVel = 0;
 }
 
 /**
@@ -176,6 +199,7 @@ export class SnapshotBuffer {
       t.vz = near.vz;
       t.speed = near.speed;
       t.centering = near.centering;
+      t.grounded = near.grounded;
       const dx = tb.x - ta.x;
       const dy = tb.y - ta.y;
       if (ta.alive && tb.alive && dx * dx + dy * dy < TELEPORT_DIST2) {
@@ -186,9 +210,11 @@ export class SnapshotBuffer {
           lerp(ta.z, tb.z, k),
           lerpAngle(ta.angle, tb.angle, k),
           lerpAngle(ta.turretAngle, tb.turretAngle, k),
+          lerp(ta.pitch, tb.pitch, k),
+          lerp(ta.roll, tb.roll, k),
         );
       } else {
-        setNetPose(t, near.x, near.y, near.z, near.angle, near.turretAngle);
+        setNetPose(t, near.x, near.y, near.z, near.angle, near.turretAngle, near.pitch, near.roll);
       }
     }
 
@@ -233,6 +259,72 @@ export class SnapshotBuffer {
       p.x = p.prevX = x;
       p.y = p.prevY = y;
       p.z = p.prevZ = z;
+    }
+
+    // supply drops: as of `b`; the phase timer runs on between snapshots (smooth parachute descent)
+    const drops = world.drops.pool;
+    for (let i = 0; i < drops.length; i++) drops[i]!.phase = DropPhase.Free;
+    const ahead = Math.max(0, (renderTick - b.tick) * STEP_MS);
+    for (let j = 0; j < b.dropCount; j++) {
+      const nb = b.drops[j]!;
+      const d = drops[nb.slot];
+      if (!d) continue;
+      let ms = nb.ms - ahead;
+      if (a !== b) {
+        for (let i = 0; i < a.dropCount; i++) {
+          const na = a.drops[i]!;
+          if (na.slot === nb.slot && na.id === nb.id && na.phase === nb.phase) {
+            ms = lerp(na.ms, nb.ms, k);
+            break;
+          }
+        }
+      }
+      d.phase = nb.phase;
+      d.id = nb.id;
+      d.type = nb.type;
+      d.x = nb.x;
+      d.y = nb.y;
+      d.z = nb.z;
+      d.ms = Math.max(0, ms);
+    }
+
+    // capture the flag (stage 16a): phases as of `b`; a dropped flag's timer runs on; carried flags follow the
+    // carrier's interpolated pose on screen (FlagsView), bases come from the map
+    const fs = world.flags;
+    fs.on = b.flagCount === 2;
+    if (fs.on) {
+      for (let t = 0; t < 2; t++) {
+        const nf = b.flags[t]!;
+        const f = fs.flags[t]!;
+        const base = world.map.flagBases[t];
+        if (base && (f.baseX !== base.x || f.baseY !== base.y)) {
+          f.baseX = base.x;
+          f.baseY = base.y;
+          f.baseZ = groundHeight(world.map, base.x, base.y);
+        }
+        f.phase = nf.phase;
+        f.carrierId = nf.carrierId;
+        f.x = nf.x;
+        f.y = nf.y;
+        f.z = nf.z;
+        f.returnMs = Math.max(0, nf.returnMs - ahead);
+      }
+    }
+
+    // control points (stage 16b): state as of `b`; positions / radii from the map (set up once)
+    const ps = world.points;
+    if (b.pointCount > 0 && ps.points.length !== b.pointCount) enablePoints(world);
+    ps.on = b.pointCount > 0 && ps.points.length === b.pointCount;
+    if (ps.on) {
+      for (let i = 0; i < b.pointCount; i++) {
+        const np = b.points[i]!;
+        const p = ps.points[i]!;
+        p.owner = np.owner;
+        p.progress = np.progress;
+        p.attacked = np.attacked;
+        p.inside[0] = np.inside0 ? 1 : 0;
+        p.inside[1] = np.inside1 ? 1 : 0;
+      }
     }
     return k;
   }

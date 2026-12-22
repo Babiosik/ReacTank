@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import type { GameConfig } from '@tanks/shared';
+import type { GameConfig, PaintConfig } from '@tanks/shared';
 import type { MaterialFactory } from './MaterialFactory';
-import { buildHullGeometry, buildTurretGeometry, PALETTES, turretY } from './models';
+import { buildHullGeometry, buildTurretGeometry, paletteKey, tankPalette, turretX, turretY, type TankPalette } from './models';
 import type { RenderContext } from './RenderContext';
 
 const BG = 0x1b232c;
@@ -25,6 +25,9 @@ export class GaragePreview {
   private el: HTMLElement | null = null;
   private hullId = '';
   private weaponId = '';
+  private weaponLevel = 0;
+  private paint: PaintConfig | null = null;
+  private pal: TankPalette = tankPalette(null, 'blue');
   private bound = false;
   private raf = 0;
   private last = 0;
@@ -54,8 +57,10 @@ export class GaragePreview {
   attach(el: HTMLElement): void {
     this.el = el;
     if (!this.bound) {
-      this.factory.bind(this.hull, 'solid', { plain: true });
-      this.factory.bind(this.turret, 'solid', { plain: true });
+      this.factory.bind(this.hull, 'tank', { plain: true });
+      this.factory.bind(this.turret, 'tank', { plain: true });
+      this.factory.setPaint(this.hull, this.paint);
+      this.factory.setPaint(this.turret, this.paint);
       this.bound = true;
     }
     if (!this.external) this.startLoop();
@@ -75,18 +80,36 @@ export class GaragePreview {
     }
   }
 
-  setLoadout(hullId: string, weaponId: string): void {
+  /** Shows a paint on the current loadout (garage Paints tab, tried-on or equipped). */
+  setPaint(paint: PaintConfig): void {
+    if (paint === this.paint) return;
+    this.paint = paint;
+    this.pal = tankPalette(paint, 'blue');
+    if (this.bound) {
+      this.factory.setPaint(this.hull, paint);
+      this.factory.setPaint(this.turret, paint);
+    }
+    const [h, w, l] = [this.hullId, this.weaponId, this.weaponLevel];
+    this.hullId = this.weaponId = '';
+    if (h && w) this.setLoadout(h, w, 0, l);
+  }
+
+  /** Shows a loadout; the turret's modification level adds its stripes (hull levels look the same). */
+  setLoadout(hullId: string, weaponId: string, _hullLevel = 0, weaponLevel = 0): void {
     const hull = this.config.hulls[hullId];
     const weapon = this.config.weapons[weaponId];
     if (!hull || !weapon) return;
     if (hullId !== this.hullId) {
       this.hullId = hullId;
-      this.hull.geometry = this.cached(`h:${hullId}`, () => buildHullGeometry(PALETTES.player, hullId, hull));
-      this.pivot.position.y = turretY(hull);
+      const pal = this.pal;
+      this.hull.geometry = this.cached(`h:${paletteKey(pal)}:${hullId}`, () => buildHullGeometry(pal, hullId, hull));
+      this.pivot.position.set(turretX(hull), turretY(hull), 0);
     }
-    if (weaponId !== this.weaponId) {
+    if (weaponId !== this.weaponId || weaponLevel !== this.weaponLevel) {
       this.weaponId = weaponId;
-      this.turret.geometry = this.cached(`t:${weaponId}`, () => buildTurretGeometry(PALETTES.player, weaponId, weapon.muzzleLength));
+      this.weaponLevel = weaponLevel;
+      const pal = this.pal;
+      this.turret.geometry = this.cached(`t:${paletteKey(pal)}:${weaponId}@${weaponLevel}`, () => buildTurretGeometry(pal, weaponId, weapon.muzzleLength, weaponLevel));
     }
   }
 

@@ -3,6 +3,9 @@ import {
   createInput,
   DEFAULT_SCHEME,
   MouseAim,
+  QUICK_CHAT_KEYS,
+  SPAWN_PICK_KEYS,
+  quickChatKey,
   sampleScheme,
   schemeCodes,
   SCHEMES,
@@ -17,22 +20,17 @@ import {
  * tick. Keys are KeyboardEvent.code (physical keys), so every scheme works on
  * any layout, including Ukrainian.
  *
- *  Always:  Space fire · 1..8 turret · H hull (next respawn) · Tab scores (hold)
+ *  Always:  Space fire · 1..4 team quick chat phrase · Tab scores (hold)
+ *           Q / E previous / next respawn place (control points, while dead)
  *           Esc menu (also frees the mouse) · F1 controls hint · F3 bot overlay
+ *  Hull / turret change only in the garage (Esc → Garage).
  */
-const ALWAYS = ['Space', 'F1', 'F3', 'Tab'];
+const ALWAYS = ['Space', 'F1', 'F3', 'Tab', ...QUICK_CHAT_KEYS, ...SPAWN_PICK_KEYS];
 const HANDLED = new Set([...CONTROL_SCHEMES.flatMap((id) => schemeCodes(SCHEMES[id])), ...ALWAYS]);
 /** A browser Esc that just released the pointer lock may also arrive as a keydown: ignore it. */
 const UNLOCK_ESC_MS = 300;
 /** Clicks on these never capture the mouse (menus, buttons, garage). */
-const INTERACTIVE = 'button, select, input, label, a, .hud-overlay, .hud-garage-host, .settings-host';
-
-export interface LoadoutRequest {
-  /** Index into the weapon list (0-based), or -1. */
-  weaponIndex: number;
-  /** Number of hull steps to cycle. */
-  hullSteps: number;
-}
+const INTERACTIVE = 'button, select, input, label, a, .hud-overlay, .hud-garage-host, .settings-host, .hud-spawn';
 
 /** What sample() needs of the own tank for mouse aim. */
 interface AimRef {
@@ -53,11 +51,13 @@ export class Keyboard {
   private readonly onMouseUp: (e: MouseEvent) => void;
   private readonly onMouseMove: (e: MouseEvent) => void;
   private readonly onLockChange: () => void;
-  private readonly loadout: LoadoutRequest = { weaponIndex: -1, hullSteps: 0 };
   private readonly input = createInput();
   private readonly extras: SchemeExtras = { centerPressed: false, mouseFire: false, aimAngle: null };
   private readonly aim = new MouseAim();
   private pendingDx = 0;
+  private chatPick = -1;
+  private spawnStep = 0;
+  private phraseCount = 0;
   private locked = false;
   private unlockAt = -1e9;
   /** The session allows capturing the mouse (no menu / garage / results). */
@@ -76,10 +76,11 @@ export class Keyboard {
       if (e.repeat) return;
       this.down.add(e.code);
       if (this.scheme.center.includes(e.code)) this.extras.centerPressed = true;
-      const digit = /^Digit([1-9])$/.exec(e.code);
-      if (digit) this.loadout.weaponIndex = Number(digit[1]) - 1;
-      if (e.code === 'KeyH') this.loadout.hullSteps++;
+      const phrase = quickChatKey(e.code, this.phraseCount);
+      if (phrase >= 0) this.chatPick = phrase;
       if (e.code === 'F3') this.debugPressed = true;
+      if (e.code === SPAWN_PICK_KEYS[0]) this.spawnStep = -1;
+      if (e.code === SPAWN_PICK_KEYS[1]) this.spawnStep = 1;
       if (e.code === 'F1') this.helpPressed = true;
     };
     this.onUp = (e) => this.down.delete(e.code);
@@ -173,6 +174,24 @@ export class Keyboard {
     this.pendingDx = 0;
   }
 
+  setPhraseCount(n: number): void {
+    this.phraseCount = n;
+  }
+
+  /** A phrase key (1..4) pressed since the last call; -1 if none. Consumed. */
+  takeQuickChat(): number {
+    const v = this.chatPick;
+    this.chatPick = -1;
+    return v;
+  }
+
+  /** Q (-1) / E (+1) pressed since the last call, else 0. Consumed. */
+  takeSpawnStep(): number {
+    const v = this.spawnStep;
+    this.spawnStep = 0;
+    return v;
+  }
+
   /** Scoreboard key held. */
   get tabHeld(): boolean {
     return this.down.has('Tab');
@@ -205,16 +224,6 @@ export class Keyboard {
     const v = this.helpPressed;
     this.helpPressed = false;
     return v;
-  }
-
-  /** Returns and clears a pending garage request, if any. */
-  takeLoadout(): LoadoutRequest | null {
-    const l = this.loadout;
-    if (l.weaponIndex < 0 && l.hullSteps === 0) return null;
-    const out = { weaponIndex: l.weaponIndex, hullSteps: l.hullSteps };
-    l.weaponIndex = -1;
-    l.hullSteps = 0;
-    return out;
   }
 
   /** Builds the input for one sim tick. Edge-triggered keys and mouse movement are consumed. */

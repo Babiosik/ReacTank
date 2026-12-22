@@ -8,7 +8,6 @@ import {
   FeedState,
   healsAllies,
   healTargetOf,
-  hpColor,
   KILL_FEED_FADE_MS,
   KILL_FEED_MS,
   KillFeed,
@@ -18,6 +17,10 @@ import {
   SELF_KILL_LABEL,
   showAllyBar,
   showName,
+  NEUTRAL_TEAM_COLOR,
+  TEAM_COLORS,
+  TEAM_DUMMY,
+  teamRgb,
   type GameEvent,
 } from '../src';
 
@@ -25,9 +28,9 @@ const OPEN = ['##########', '#........#', '#........#', '#........#', '#........
 
 function setup() {
   const world = createWorld(createDefaultConfig(), parseMap(OPEN, 4));
-  const me = addTank(world, { team: 0, hullId: 'medium', weaponId: 'mavka', spawn: { x: 6, y: 6, angle: 0 } });
-  const ally = addTank(world, { team: 0, hullId: 'medium', weaponId: 'kotyhoroshko', spawn: { x: 10, y: 6, angle: 0 } });
-  const enemy = addTank(world, { team: 1, hullId: 'medium', weaponId: 'vii', spawn: { x: 30, y: 6, angle: 0 } });
+  const me = addTank(world, { team: 0, hullId: 'kharakternyk', weaponId: 'mavka', spawn: { x: 6, y: 6, angle: 0 } });
+  const ally = addTank(world, { team: 0, hullId: 'kharakternyk', weaponId: 'kotyhoroshko', spawn: { x: 10, y: 6, angle: 0 } });
+  const enemy = addTank(world, { team: 1, hullId: 'kharakternyk', weaponId: 'vii', spawn: { x: 30, y: 6, angle: 0 } });
   return { world, me, ally, enemy };
 }
 
@@ -56,16 +59,25 @@ describe('ally HP bars', () => {
     expect(showAllyBar(enemy, me, 'damaged')).toBe(false);
   });
 
-  it('color goes green → yellow → red', () => {
-    const c = { r: 0, g: 0, b: 0 };
-    hpColor(1, c);
-    expect(c.g).toBeGreaterThan(c.r); // green
-    hpColor(0.5, c);
-    expect(c.r).toBeCloseTo(1);
-    expect(c.g).toBeGreaterThan(0.8); // yellow
-    hpColor(0.05, c);
-    expect(c.r).toBeGreaterThan(0.9);
-    expect(c.g).toBeLessThan(0.3); // red
+  it('names and bar fills are the team color (TEAM_COLORS) for allies and enemies, whoever looks', () => {
+    const { world, me, ally, enemy } = setup();
+    const hex = (t: { team: number }) => {
+      const c = teamRgb(t.team, { r: 0, g: 0, b: 0 });
+      return '#' + [c.r, c.g, c.b].map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
+    };
+    // blue viewer: blue ally bar + name, red enemy name
+    expect(hex(ally)).toBe(TEAM_COLORS[0]);
+    expect(hex(enemy)).toBe(TEAM_COLORS[1]);
+    // red viewer: its red ally is red, the blue tanks (now enemies) stay blue
+    const redAlly = addTank(world, { team: 1, hullId: 'kharakternyk', weaponId: 'vii', spawn: { x: 26, y: 6, angle: 0 } });
+    expect(showAllyBar(redAlly, enemy, 'always')).toBe(true);
+    expect(hex(redAlly)).toBe(TEAM_COLORS[1]);
+    expect(hex(me)).toBe(TEAM_COLORS[0]);
+    // HP does not change the color (the bar length shows it)
+    damageTank(world, ally, ally.hp - 1, enemy.id, 'vii');
+    expect(hex(ally)).toBe(TEAM_COLORS[0]);
+    // practice dummies: neutral
+    expect(hex({ team: TEAM_DUMMY })).toBe(NEUTRAL_TEAM_COLOR);
   });
 
   it('names: everyone else within range, far ones hidden', () => {
@@ -113,38 +125,38 @@ describe('healing markers (by onHit data)', () => {
 });
 
 describe('kill feed', () => {
-  it('a Kill event adds a row with names, turret and team colors; mine is highlighted', () => {
+  it('a Kill event adds a row with names, turret and blue / red teams; mine is highlighted', () => {
     const { world, me, ally, enemy } = setup();
     names[me.id] = 'Я';
     names[enemy.id] = 'Бот 3';
     names[ally.id] = 'Друг';
     const feed = new KillFeed();
-    pushKill(feed, world, killEvent(ally.id, enemy.id, 'vii'), nameOf, me.id, me.team, 0);
+    pushKill(feed, world, killEvent(ally.id, enemy.id, 'vii'), nameOf, me.id, 0);
     const e = feed.entries[0]!;
     expect(e.state).toBe(FeedState.Shown);
     expect([e.killer, e.weapon, e.victim]).toEqual(['Бот 3', world.config.weapons.vii!.name, 'Друг']);
-    expect(e.killerAlly).toBe(false);
-    expect(e.victimAlly).toBe(true);
+    expect(e.killerTeam).toBe(enemy.team);
+    expect(e.victimTeam).toBe(me.team);
     expect(e.mine).toBe(false);
 
-    pushKill(feed, world, killEvent(enemy.id, me.id, 'mavka'), nameOf, me.id, me.team, 100);
+    pushKill(feed, world, killEvent(enemy.id, me.id, 'mavka'), nameOf, me.id, 100);
     expect(feed.entries[0]!.mine).toBe(true); // newest first
-    expect(feed.entries[0]!.killerAlly).toBe(true);
+    expect(feed.entries[0]!.killerTeam).toBe(me.team);
     expect(feed.entries[1]!.victim).toBe('Друг');
   });
 
   it('afterburn kills are credited to the killer turret', () => {
     const { world, me, enemy } = setup();
     const feed = new KillFeed();
-    pushKill(feed, world, killEvent(enemy.id, me.id, 'burn'), nameOf, me.id, me.team, 0);
+    pushKill(feed, world, killEvent(enemy.id, me.id, 'burn'), nameOf, me.id, 0);
     expect(feed.entries[0]!.weapon).toBe(world.config.weapons.mavka!.name);
   });
 
   it('self-destruct / fall: victim only, no killer', () => {
     const { world, me, ally } = setup();
     const feed = new KillFeed();
-    pushKill(feed, world, killEvent(ally.id, -1, ''), nameOf, me.id, me.team, 0);
-    pushKill(feed, world, killEvent(me.id, me.id, 'mavka'), nameOf, me.id, me.team, 0);
+    pushKill(feed, world, killEvent(ally.id, -1, ''), nameOf, me.id, 0);
+    pushKill(feed, world, killEvent(me.id, me.id, 'mavka'), nameOf, me.id, 0);
     for (const e of feed.entries.slice(0, 2)) {
       expect(e.killer).toBe('');
       expect(e.weapon).toBe(SELF_KILL_LABEL);
@@ -154,7 +166,7 @@ describe('kill feed', () => {
 
   it('keeps at most 5 rows, the oldest is pushed out', () => {
     const feed = new KillFeed();
-    for (let i = 0; i < 7; i++) feed.push(i, 'k', false, `v${i}`, true, 'w', false);
+    for (let i = 0; i < 7; i++) feed.push(i, 'k', 1, `v${i}`, 0, 'w', false);
     expect(feed.entries.length).toBe(5);
     expect(feed.count).toBe(5);
     expect(feed.entries.map((e) => e.victim)).toEqual(['v6', 'v5', 'v4', 'v3', 'v2']);
@@ -162,7 +174,7 @@ describe('kill feed', () => {
 
   it('rows fade and disappear by time; version bumps only on change', () => {
     const feed = new KillFeed();
-    feed.push(0, 'k', false, 'v', true, 'w', false);
+    feed.push(0, 'k', 1, 'v', 0, 'w', false);
     const v0 = feed.version;
     expect(feed.update(1000)).toBe(false);
     expect(feed.version).toBe(v0);

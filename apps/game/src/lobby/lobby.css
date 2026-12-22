@@ -411,6 +411,73 @@ table.list tr:hover td {
   gap: 12px;
 }
 
+/* team choice: join dialog + create form */
+.team-btn {
+  color: #fff;
+}
+
+.team-btn.team0 {
+  color: #fff;
+  background: #1f4f8a;
+}
+
+.team-btn.team1 {
+  color: #fff;
+  background: #8a2a24;
+}
+
+.team-btn.on,
+.team-btn.primary {
+  color: #fff;
+  box-shadow: inset 0 0 0 2px var(--accent, #ffd84a);
+}
+
+.team-pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.team-pick > span {
+  color: var(--muted);
+  margin-right: auto;
+}
+
+.modal.join {
+  width: min(520px, 94vw);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.join-teams {
+  display: flex;
+  gap: 12px;
+}
+
+.join-team {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  background: var(--panel-2);
+}
+
+.join-team h3 {
+  margin: 0 0 4px;
+}
+
+.join-team .btn {
+  margin-top: 8px;
+}
+
+@media (max-width: 480px) {
+  .join-teams {
+    flex-direction: column;
+  }
+}
+
 fieldset.goal {
   border: 1px solid var(--line);
   padding: 8px 12px 10px;
@@ -600,4 +667,230 @@ fieldset.goal legend {
   .set-row select {
     grid-column: 1 / 3;
   }
+}
+
+/* progression (stage 9a): rank in the header, garage cards */
+.rank-icon {
+  display: inline-flex;
+  vertical-align: middle;
+  line-height: 0;
+}
+
+.rank-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 10px 3px 6px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.rank-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 110px;
+}
+
+.rank-name {
+  font-weight: 700;
+  font-size: 12px;
+}
+
+.rank-bar {
+  height: 4px;
+  background: #121820;
+}
+
+.rank-bar > div {
+  height: 100%;
+  background: var(--accent, #ffd84a);
+  transform-origin: left;
+}
+
+.crystals {
+  font-weight: 700;
+  color: #8fe3ff;
+}
+
+.first-win {
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--muted, #9aa6b2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.first-win.on {
+  border-color: #ffb02e;
+  color: #ffb02e;
+  font-weight: 700;
+}
+
+.garage-tabs {
+  margin-bottom: 10px;
+}
+
+.cards {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.card {
+  font: inherit;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid transparent;
+  padding: 8px 10px;
+  cursor: pointer;
+}
+
+.card:hover,
+.card.focus {
+  border-color: rgba(255, 255, 255, 0.25);
+}
+
+.card.equipped {
+  border-color: var(--accent, #ffd84a);
+  background: #3a3a28;
+}
+
+.card-name {
+  font-weight: 700;
+}
+
+.card-state {
+  font-size: 12px;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.card.buy .card-state {
+  color: #8fe3ff;
+}
+
+.card.locked {
+  opacity: 0.6;
+}
+
+.card.equipped .card-state {
+  color: var(--accent, #ffd84a);
+}
+
+.stat-delta {
+  margin-left: 6px;
+  font-size: 12px;
+}
+
+.stat-delta.good {
+  color: #7be07b;
+}
+
+.stat-delta.bad {
+  color: #ff7a6b;
+}
+
+.item-action {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.muted.small {
+  font-size: 12px;
+}
+
+/* Modifications (stage 9b): M badge on cards / title, upgrade panel with "now -> after" stats */
+.mod-badge {
+  margin-left: 6px;
+  padding: 0 5px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  vertical-align: middle;
+}
+
+.mod-badge.m1 {
+  color: #c98a52;
+}
+
+.mod-badge.m2 {
+  color: #d0d8e0;
+}
+
+.mod-badge.m3 {
+  color: #f0c040;
+}
+
+.mod-panel {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mod-title {
+  font-weight: 600;
+}
+
+/* Paints (stage 9c) */
+.swatches {
+  display: inline-flex;
+  gap: 2px;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+.swatch {
+  display: inline-block;
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+.paint-info {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 12px;
+}
+
+/* Map thumbnails (stage 13b): top view made when the map was published. */
+.map-thumb {
+  display: block;
+  max-width: 160px;
+  max-height: 160px;
+  image-rendering: pixelated;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 3px;
+}
+.map-thumb.small {
+  display: inline-block;
+  max-width: 36px;
+  max-height: 36px;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+.map-preview {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: 4px 0 8px;
+}
+.map-preview small {
+  opacity: 0.75;
+}
+.map-cell {
+  white-space: nowrap;
 }

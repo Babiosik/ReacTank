@@ -19,11 +19,11 @@ const KEYS: (keyof StatCounters)[] = ['kills', 'deaths', 'damage', 'healing', 's
 describe('match stats', () => {
   it('a full bot battle writes consistent stats', () => {
     const m = new Match({
-      settings: defaultMatchSettings({ mapId: 'sandbox', killLimit: 6, timeLimitMs: 4 * 60_000, botDifficulty: 'hard' }),
+      settings: defaultMatchSettings({ mapId: 'sandbox', killLimit: 6, timeLimitMs: 4 * 60_000, botSkillRank: 32 }),
       seed: 7,
       configVersion: 3,
     });
-    m.join('h', { name: 'Human', accountId: 42, weaponId: 'vii', hullId: 'light' });
+    m.join('h', { name: 'Human', accountId: 42, weaponId: 'vii', hullId: 'vovkulaka' });
     let n = 0;
     while (m.state.phase === MatchPhase.Playing && n++ < 30 * 60 * 5) m.step();
     const r = m.result!;
@@ -50,7 +50,7 @@ describe('match stats', () => {
     }
     const human = r.participants.find((p) => p.id === 'h')!;
     expect(human).toMatchObject({ accountId: 42, bot: false, name: 'Human' });
-    expect(human.loadouts[0]).toMatchObject({ hullId: 'light', weaponId: 'vii' });
+    expect(human.loadouts[0]).toMatchObject({ hullId: 'vovkulaka', weaponId: 'vii' });
     expect(r.participants.filter((p) => p.bot).every((p) => p.accountId === null)).toBe(true);
 
     // The admin accepts it as is.
@@ -69,8 +69,8 @@ describe('match stats', () => {
   it('a garage change starts a new loadout segment that gets its own counters', () => {
     const m = new Match({ settings: defaultMatchSettings({ mapId: 'sandbox', killLimit: 10 }), seed: 1 });
     m.bots.bots.length = 0;
-    const a = m.join('a', { hullId: 'medium', weaponId: 'kotyhoroshko' })!;
-    m.requestLoadout('a', 'heavy', 'vii');
+    const a = m.join('a', { hullId: 'kharakternyk', weaponId: 'kotyhoroshko' })!;
+    m.requestLoadout('a', 'velet', 'vii');
     const enemy = m.seats[1][0]!;
     a.tank.hp = 1;
     a.tank.burnDps = 1000;
@@ -78,7 +78,7 @@ describe('match stats', () => {
     a.tank.burnSourceId = enemy.id;
     while (a.tank.alive) m.step();
     while (!a.tank.alive) m.step();
-    expect(a.stats.loadouts.map((l) => `${l.hullId}/${l.weaponId}`)).toEqual(['medium/kotyhoroshko', 'heavy/vii']);
+    expect(a.stats.loadouts.map((l) => `${l.hullId}/${l.weaponId}`)).toEqual(['kharakternyk/kotyhoroshko', 'velet/vii']);
     expect(a.stats.loadouts[0]!.deaths).toBe(1);
     expect(a.stats.loadouts[1]!.deaths).toBe(0);
     m.shot(a.tank.id);
@@ -126,7 +126,7 @@ function row(
     playedMs: 60_000,
     score,
     ...counters,
-    segments: [{ hullId: 'medium', weaponId, ms: 60_000, ...counters }],
+    segments: [{ hullId: 'kharakternyk', weaponId, ms: 60_000, ...counters }],
   };
 }
 

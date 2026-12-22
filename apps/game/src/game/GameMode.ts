@@ -1,4 +1,4 @@
-import type { BotSystem, MatchResult, MatchSettings, ScoreRow, TankInput, TankState, World } from '@tanks/shared';
+import type { BotSystem, MatchResult, QuickChatMessage, RewardMessage, MatchSettings, ScoreRow, TankInput, TankState, World } from '@tanks/shared';
 
 /**
  * What the battle shell needs from a game mode. Offline runs the shared Match
@@ -21,12 +21,16 @@ export interface GameMode {
   readonly phase: number;
   /** The finished round while the results screen shows (else null). */
   readonly result: MatchResult | null;
+  /** This account's reward for that round (online, signed in); null otherwise. */
+  readonly reward: RewardMessage | null;
   /** Called with `world` whenever world.events holds events to show. */
   onEvents: (world: World) => void;
   /** A new round started: `world` / `player` are new objects. */
   onNewRound: () => void;
   /** The battle is gone for good (connection lost): message for the player. */
   onLost: (message: string) => void;
+  /** A team quick chat phrase to show (own team only; the server / Match already rate limited it). */
+  onQuickChat: (msg: QuickChatMessage) => void;
 
   /** One fixed 30 Hz tick with the local player's input. */
   step(input: Readonly<TankInput>): void;
@@ -36,14 +40,22 @@ export interface GameMode {
    * Returns the alpha the renderer should use for `world`.
    */
   frame(alpha: number, dtSec: number, nowMs: number): number;
-  /** Garage change: applied on the next respawn. */
-  setLoadout(hullId: string, weaponId: string): void;
+  /** Garage change: hull / turret on the next respawn, the paint (cosmetic) at once. */
+  setLoadout(hullId: string, weaponId: string, paintId?: string): void;
   /** Time left in the round (ms), or null without a time limit. */
   timeLeftMs(): number | null;
   /** Live scoreboard rows (may allocate: call it at UI rates, not per tick). */
   scoreboard(): readonly ScoreRow[];
   /** Ms until the next round while the results screen shows. */
   resultsLeftMs(): number;
+  /** Results screen: switch to `team` from the next round (the server / Match may refuse: no seat). */
+  requestTeam(team: number): void;
+  /** Says team phrase `phrase` (index into config.quickChat.phrases). */
+  quickChat(phrase: number): void;
+  /** Control points: where to respawn (SPAWN_AUTO, SPAWN_BASE or a point index); checked at the respawn. */
+  spawnChoice(point: number): void;
+  /** Team for the next round as last confirmed (the current one unless a switch went through). */
+  nextTeam(): number;
   /** One-line network status for the HUD (null offline). */
   netStatus(nowMs: number): string | null;
   /** Big centered message (connection lost…), or null. */

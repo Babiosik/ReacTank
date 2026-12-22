@@ -12,7 +12,8 @@ export async function POST(request: Request): Promise<Response> {
   if (denied) return denied;
   const body = await jsonBody(request);
   const id = verifyGameToken(body?.token, env.authSecret, Date.now());
-  const u = id === null ? null : await getUser(await getDb(), id);
+  const db = await getDb();
+  const u = id === null ? null : await getUser(db, id);
   if (!u) return Response.json({ error: 'invalid token' }, { status: 401 });
-  return Response.json({ user: gameUser(toPublic(u)) });
+  return Response.json({ user: await gameUser(db, toPublic(u)) });
 }

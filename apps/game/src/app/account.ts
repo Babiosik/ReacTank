@@ -1,4 +1,4 @@
-import type { PlayerSettings } from '@tanks/shared';
+import { BUY_REFUSAL_TEXT, GUEST_PROGRESS, UPGRADE_REFUSAL_TEXT, type UpgradeRefusal, type BuyRefusal, type ItemKind, type PlayerProgress, type PlayerSettings, type RewardMessage } from '@tanks/shared';
 import { apiUrl } from '../net/serverConfig';
 import { settings } from './settings';
 import { loadToken, saveLoadout, saveName, saveToken, type Loadout } from './storage';
@@ -11,6 +11,8 @@ export interface Account {
   garage: Loadout | null;
   /** null until this account saved settings once (then the local ones are uploaded). */
   settings?: unknown;
+  /** XP, crystals, bought items (authoritative copy on the server; shown here). */
+  progress: PlayerProgress;
 }
 
 const SAVE_DEBOUNCE_MS = 700;
@@ -19,6 +21,8 @@ interface Reply {
   token?: string;
   user?: Account;
   error?: string;
+  /** map-draft: the map file. */
+  map?: unknown;
 }
 
 /**
@@ -70,6 +74,7 @@ class AccountSession {
 
   /** Account → local cache (name, garage, settings). An account without settings gets the local ones. */
   private adopt(user: Account): void {
+    user.progress ??= { ...GUEST_PROGRESS, hulls: [], weapons: [], mods: {} };
     this.user = user;
     saveName(user.name);
     if (user.garage) saveLoadout(user.garage);
@@ -99,6 +104,62 @@ class AccountSession {
     this.adopt(reply.user);
     this.changed();
     return null;
+  }
+
+  /** A map's draft for the editor's test drive (stage 13b): admin accounts only (the panel checks the role). */
+  async mapDraft(serverUrl: string, mapId: string): Promise<{ map: unknown } | { error: string }> {
+    this.serverUrl = serverUrl;
+    if (!this.token) return { error: 'Увійди в лобі акаунтом адміністратора, щоб відкрити чернетку мапи' };
+    const { status, reply } = await this.call('POST', '/api/account/map-draft', { token: this.token, mapId });
+    if (status === 200 && reply.map) return { map: reply.map };
+    if (status === 403) return { error: 'Чернетки мап відкриває лише адміністратор' };
+    if (status === 401) return { error: 'Сесія закінчилась, увійди знову' };
+    return { error: reply.error ?? `помилка ${status}` };
+  }
+
+  /** What the garage / battle may use: the account's progress, or a guest's starter kit. */
+  ownership(): Readonly<PlayerProgress> {
+    return this.user?.progress ?? GUEST_PROGRESS;
+  }
+
+  /** Buys a hull / turret (the server checks rank and crystals). Returns an error message, or null. */
+  async buy(kind: ItemKind, id: string): Promise<string | null> {
+    if (!this.user || !this.token) return 'Увійди в акаунт, щоб купувати';
+    const { status, reply } = await this.call('POST', '/api/account/buy', { token: this.token, kind, id });
+    if (status === 200 && reply.user) {
+      this.user.progress = reply.user.progress;
+      this.changed();
+      return null;
+    }
+    if (status === 401) {
+      this.logout();
+      return 'Сесія закінчилась, увійди знову';
+    }
+    return BUY_REFUSAL_TEXT[reply.error as BuyRefusal] ?? reply.error ?? `помилка ${status}`;
+  }
+
+  /** Buys the next modification level of an owned item (the server checks order, rank and crystals). Error message or null. */
+  async upgrade(kind: ItemKind, id: string, level: number): Promise<string | null> {
+    if (!this.user || !this.token) return 'Увійди в акаунт, щоб покращувати';
+    const { status, reply } = await this.call('POST', '/api/account/upgrade', { token: this.token, kind, id, level });
+    if (status === 200 && reply.user) {
+      this.user.progress = reply.user.progress;
+      this.changed();
+      return null;
+    }
+    if (status === 401) {
+      this.logout();
+      return 'Сесія закінчилась, увійди знову';
+    }
+    return UPGRADE_REFUSAL_TEXT[reply.error as UpgradeRefusal] ?? reply.error ?? `помилка ${status}`;
+  }
+
+  /** Round reward from the battle server: totals for the lobby (the server keeps the real ones). */
+  applyReward(r: RewardMessage): void {
+    if (!this.user) return;
+    this.user.progress = { ...this.user.progress, xp: r.totalXp, crystals: r.totalCrystals };
+    if (r.lastWinBonusAt !== undefined) this.user.progress.lastWinBonusAt = r.lastWinBonusAt;
+    this.changed();
   }
 
   logout(): void {

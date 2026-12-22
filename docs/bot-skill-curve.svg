@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="420" font-family="system-ui, sans-serif" font-size="11">
+<rect width="900" height="420" fill="#fff"/>
+<text x="50" y="22" font-size="14" font-weight="600" fill="#222">Bot effective difficulty by rank (resetFraction 0.2, ref rank 16)</text>
+<line x1="50" x2="880" y1="330" y2="330" stroke="#eee" />
+<text x="44" y="334" text-anchor="end" fill="#666">35</text>
+<line x1="50" x2="880" y1="272" y2="272" stroke="#eee" />
+<text x="44" y="276" text-anchor="end" fill="#666">40</text>
+<line x1="50" x2="880" y1="214" y2="214" stroke="#eee" />
+<text x="44" y="218" text-anchor="end" fill="#666">45</text>
+<line x1="50" x2="880" y1="156" y2="156" stroke="#999" stroke-dasharray="4 3"/>
+<text x="44" y="160" text-anchor="end" fill="#666">50</text>
+<line x1="50" x2="880" y1="97.99999999999999" y2="97.99999999999999" stroke="#eee" />
+<text x="44" y="101.99999999999999" text-anchor="end" fill="#666">55</text>
+<line x1="50" x2="880" y1="40" y2="40" stroke="#eee" />
+<text x="44" y="44" text-anchor="end" fill="#666">60</text>
+<line x1="130.32258064516128" x2="130.32258064516128" y1="40" y2="330" stroke="#c9d6f0"/>
+<text transform="translate(133.32258064516128,338) rotate(60)" fill="#4a6aa5">tracking</text>
+<line x1="237.41935483870967" x2="237.41935483870967" y1="40" y2="330" stroke="#c9d6f0"/>
+<text transform="translate(240.41935483870967,338) rotate(60)" fill="#4a6aa5">distance</text>
+<line x1="317.741935483871" x2="317.741935483871" y1="40" y2="330" stroke="#c9d6f0"/>
+<text transform="translate(320.741935483871,338) rotate(60)" fill="#4a6aa5">ramming</text>
+<line x1="371.2903225806451" x2="371.2903225806451" y1="40" y2="330" stroke="#c9d6f0"/>
+<text transform="translate(374.2903225806451,338) rotate(60)" fill="#4a6aa5">retreat</text>
+<line x1="424.83870967741933" x2="424.83870967741933" y1="40" y2="330" stroke="#c9d6f0"/>
+<text transform="translate(427.83870967741933,338) rotate(60)" fill="#4a6aa5">buffs</text>
+<line x1="478.38709677419354" x2="478.38709677419354" y1="40" y2="330" stroke="#c9d6f0"/>
+<text transform="translate(481.38709677419354,338) rotate(60)" fill="#4a6aa5">lead</text>
+<line x1="531.9354838709678" x2="531.9354838709678" y1="40" y2="330" stroke="#c9d6f0"/>
+<text transform="translate(534.9354838709678,338) rotate(60)" fill="#4a6aa5">support</text>
+<line x1="585.483870967742" x2="585.483870967742" y1="40" y2="330" stroke="#c9d6f0"/>
+<text transform="translate(588.483870967742,338) rotate(60)" fill="#4a6aa5">targeting</text>
+<line x1="639.0322580645162" x2="639.0322580645162" y1="40" y2="330" stroke="#c9d6f0"/>
+<text transform="translate(642.0322580645162,338) rotate(60)" fill="#4a6aa5">grouping</text>
+<line x1="692.5806451612902" x2="692.5806451612902" y1="40" y2="330" stroke="#c9d6f0"/>
+<text transform="translate(695.5806451612902,338) rotate(60)" fill="#4a6aa5">dodge</text>
+<line x1="746.1290322580645" x2="746.1290322580645" y1="40" y2="330" stroke="#c9d6f0"/>
+<text transform="translate(749.1290322580645,338) rotate(60)" fill="#4a6aa5">cover</text>
+<line x1="799.6774193548387" x2="799.6774193548387" y1="40" y2="330" stroke="#c9d6f0"/>
+<text transform="translate(802.6774193548387,338) rotate(60)" fill="#4a6aa5">charge</text>
+<line x1="853.2258064516129" x2="853.2258064516129" y1="40" y2="330" stroke="#c9d6f0"/>
+<text transform="translate(856.2258064516129,338) rotate(60)" fill="#4a6aa5">flank</text>
+<text x="50" y="334" text-anchor="middle" fill="#888" font-size="9">1</text>
+<text x="76.7741935483871" y="334" text-anchor="middle" fill="#888" font-size="9"></text>
+<text x="103.54838709677419" y="334" text-anchor="middle" fill="#888" font-size="9"></text>
+<text x="130.32258064516128" y="334" text-anchor="middle" fill="#888" font-size="9"></text>
+<text x="157.09677419354838" y="334" text-anchor="middle" fill="#888" font-size="9">5</text>
+<text x="183.8709677419355" y="334" text-anchor="middle" fill="#888" font-size="9"></text>
+<text x="210.64516129032256" y="334" text-anchor="middle" fill="#888" font-size="9"></text>
+<text x="237.41935483870967" y="334" text-anchor="middle" fill="#888" font-size="9"></text>
+<text x="264.19354838709677" y="334" text-anchor="middle" fill="#888" font-size="9">9</text>
+<text x="290.9677419354839" y="334" text-anchor="middle" fill="#888" font-size="9"></text>
+<text x="317.741935483871" y="334" text-anchor="middle" fill="#888" font-size="9"></text>
+<text x="344.5161290322581" y="334" text-anchor="middle" fill="#888" font-size="9"></text>
+<text x="371.2903225806451" y="334" text-anchor="middle" fill="#888" font-size="9">13</text>
+<text x="398.06451612903226" y="334" text-anchor="middle" fill="#888" font-size="9"></text>
+<text x="424.83870967741933" y="334" text-anchor="middle" fill="#888" font-size="9"></text>
+<text x="451.61290322580646" y="334" text-anchor="middle" fill="#888" font-size="9"></text>
+<text x="478.38709677419354" y="334" text-anchor="middle" fill="#888" font-size="9">17</text>
+<text x="505.1612903225806" y="334" text-anchor="middle" fill="#888" font-size="9"></text>
+<text x="531.9354838709678" y="334" text-anchor="middle" fill="#888" font-size="9"></text>
+<text x="558.7096774193549" y="334" text-anchor="middle" fill="#888" font-size="9"></text>
+<text x="585.483870967742" y="334" text-anchor="middle" fill="#888" font-size="9">21</text>
+<text x="612.258064516129" y="334" text-anchor="middle" fill="#888" font-size="9"></text>
+<text x="639.0322580645162" y="334" text-anchor="middle" fill="#888" font-size="9"></text>
+<text x="665.8064516129033" y="334" text-anchor="middle" fill="#888" font-size="9"></text>
+<text x="692.5806451612902" y="334" text-anchor="middle" fill="#888" font-size="9">25</text>
+<text x="719.3548387096773" y="334" text-anchor="middle" fill="#888" font-size="9"></text>
+<text x="746.1290322580645" y="334" text-anchor="middle" fill="#888" font-size="9"></text>
+<text x="772.9032258064516" y="334" text-anchor="middle" fill="#888" font-size="9"></text>
+<text x="799.6774193548387" y="334" text-anchor="middle" fill="#888" font-size="9">29</text>
+<text x="826.4516129032257" y="334" text-anchor="middle" fill="#888" font-size="9"></text>
+<text x="853.2258064516129" y="334" text-anchor="middle" fill="#888" font-size="9"></text>
+<text x="880" y="334" text-anchor="middle" fill="#888" font-size="9">32</text>
+<polyline fill="none" stroke="#2a6fdb" stroke-width="2" points="50,316.75573272899373 76.7741935483871,309.7062178628849 103.54838709677419,303.75836764294706 130.32258064516128,296.54359919168894 157.09677419354838,284.4802162528053 183.8709677419355,253.65041741429172 210.64516129032256,272.94790296883633 237.41935483870967,239.88726900778414 264.19354838709677,222.91717195949752 290.9677419354839,203.2770091008854 317.741935483871,188.1324867663923 344.5161290322581,158.27443059944133 371.2903225806451,185.98154734290438 398.06451612903226,156.94916495672695 424.83870967741933,170.78550597112127 451.61290322580646,163.21406614316027 478.38709677419354,162.45483444369805 505.1612903225806,152.93474278306155 531.9354838709678,141.6386081907507 558.7096774193549,134.60465024328494 585.483870967742,116.81642494513984 612.258064516129,133.77026286578058 639.0322580645162,101.2531343440348 665.8064516129033,106.31188740085382 692.5806451612902,88.73882494889048 719.3548387096773,101.04220867252803 746.1290322580645,117.14608562852175 772.9032258064516,90.33858100701643 799.6774193548387,95.22756807587047 826.4516129032257,92.97660636927449 853.2258064516129,104.23604163023894 880,96.86932803468085"/>
+<circle cx="50" cy="316.75573272899373" r="3" fill="#2a6fdb"/>
+<circle cx="76.7741935483871" cy="309.7062178628849" r="3" fill="#2a6fdb"/>
+<circle cx="103.54838709677419" cy="303.75836764294706" r="3" fill="#2a6fdb"/>
+<circle cx="130.32258064516128" cy="296.54359919168894" r="3" fill="#2a6fdb"/>
+<circle cx="157.09677419354838" cy="284.4802162528053" r="3" fill="#2a6fdb"/>
+<circle cx="183.8709677419355" cy="253.65041741429172" r="3" fill="#2a6fdb"/>
+<circle cx="210.64516129032256" cy="272.94790296883633" r="3" fill="#2a6fdb"/>
+<circle cx="237.41935483870967" cy="239.88726900778414" r="3" fill="#2a6fdb"/>
+<circle cx="264.19354838709677" cy="222.91717195949752" r="3" fill="#2a6fdb"/>
+<circle cx="290.9677419354839" cy="203.2770091008854" r="3" fill="#2a6fdb"/>
+<circle cx="317.741935483871" cy="188.1324867663923" r="3" fill="#2a6fdb"/>
+<circle cx="344.5161290322581" cy="158.27443059944133" r="3" fill="#2a6fdb"/>
+<circle cx="371.2903225806451" cy="185.98154734290438" r="3" fill="#2a6fdb"/>
+<circle cx="398.06451612903226" cy="156.94916495672695" r="3" fill="#2a6fdb"/>
+<circle cx="424.83870967741933" cy="170.78550597112127" r="3" fill="#2a6fdb"/>
+<circle cx="451.61290322580646" cy="163.21406614316027" r="3" fill="#2a6fdb"/>
+<circle cx="478.38709677419354" cy="162.45483444369805" r="3" fill="#2a6fdb"/>
+<circle cx="505.1612903225806" cy="152.93474278306155" r="3" fill="#2a6fdb"/>
+<circle cx="531.9354838709678" cy="141.6386081907507" r="3" fill="#2a6fdb"/>
+<circle cx="558.7096774193549" cy="134.60465024328494" r="3" fill="#2a6fdb"/>
+<circle cx="585.483870967742" cy="116.81642494513984" r="3" fill="#2a6fdb"/>
+<circle cx="612.258064516129" cy="133.77026286578058" r="3" fill="#2a6fdb"/>
+<circle cx="639.0322580645162" cy="101.2531343440348" r="3" fill="#2a6fdb"/>
+<circle cx="665.8064516129033" cy="106.31188740085382" r="3" fill="#2a6fdb"/>
+<circle cx="692.5806451612902" cy="88.73882494889048" r="3" fill="#2a6fdb"/>
+<circle cx="719.3548387096773" cy="101.04220867252803" r="3" fill="#2a6fdb"/>
+<circle cx="746.1290322580645" cy="117.14608562852175" r="3" fill="#2a6fdb"/>
+<circle cx="772.9032258064516" cy="90.33858100701643" r="3" fill="#2a6fdb"/>
+<circle cx="799.6774193548387" cy="95.22756807587047" r="3" fill="#2a6fdb"/>
+<circle cx="826.4516129032257" cy="92.97660636927449" r="3" fill="#2a6fdb"/>
+<circle cx="853.2258064516129" cy="104.23604163023894" r="3" fill="#2a6fdb"/>
+<circle cx="880" cy="96.86932803468085" r="3" fill="#2a6fdb"/>
+<text x="880" y="412" text-anchor="end" fill="#666">rank → · 50 = as strong as the reference team</text>
+</svg>

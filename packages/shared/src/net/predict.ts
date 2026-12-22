@@ -3,7 +3,8 @@ import type { TankInput, TankState, World } from '../sim/types';
 import type { GameConfig } from '../config';
 import { applyConfig, setInput, stepTankMotion } from '../sim/world';
 import { createInputFrame, quantizeInput, type InputFrame } from './input';
-import { applyNetLoadout, applyNetStatus, setNetPose } from './mirror';
+import { applyNetBuffs, applyNetLoadout, applyNetStatus, setNetPose } from './mirror';
+import { BuffSlot } from '../sim/buffs';
 import type { Snapshot } from './snapshot';
 
 /** Inputs kept for replay (4 s at 30 Hz): more unacked than this and we just take the server state. */
@@ -12,6 +13,8 @@ const RING = 128;
 const SNAP_DIST = 4;
 /** Visual error decays with this time constant. */
 const SMOOTH_TAU_S = 0.1;
+/** The visual offset never shrinks faster than this, m/s. */
+const MAX_SMOOTH_SPEED = 4;
 
 export interface Pose {
   x: number;
@@ -19,6 +22,13 @@ export interface Pose {
   z: number;
   angle: number;
   turretAngle: number;
+  /** Hull pitch / roll (terrain tilt + sway). */
+  pitch: number;
+  roll: number;
+}
+
+function createPose(): Pose {
+  return { x: 0, y: 0, z: 0, angle: 0, turretAngle: 0, pitch: 0, roll: 0 };
 }
 
 /**
@@ -36,7 +46,7 @@ export class Predictor {
   /** Last ack from the server. */
   ackSeq = 0;
   /** Visual error offset (drawn pose = simulated pose + offset). */
-  readonly err: Pose = { x: 0, y: 0, z: 0, angle: 0, turretAngle: 0 };
+  readonly err: Pose = createPose();
   /** Size of the last reconciliation correction, meters (diagnostics). */
   lastCorrection = 0;
   /** Number of snapshots that moved the prediction by more than 1 cm. */
@@ -113,7 +123,7 @@ export class Predictor {
       const t = world.tanks[i]?.id === n.id ? world.tanks[i]! : world.tanks.find((x) => x.id === n.id);
       if (!t) continue;
       applyNetStatus(world, t, n);
-      setNetPose(t, n.x, n.y, n.z, n.angle, n.turretAngle);
+      setNetPose(t, n.x, n.y, n.z, n.angle, n.turretAngle, n.pitch, n.roll);
     }
     const own = snap.own;
     if (own.tankId !== tank.id) return;
@@ -125,8 +135,9 @@ export class Predictor {
     const wasAlive = tank.alive;
 
     if (ownNet) {
-      applyNetLoadout(world, tank, ownNet.hullId, ownNet.weaponId);
+      applyNetLoadout(world, tank, ownNet.hullId, ownNet.weaponId, ownNet.hullLevel, ownNet.weaponLevel);
       tank.hp = ownNet.hp;
+      applyNetBuffs(world, tank, ownNet);
     }
     tank.x = own.x;
     tank.y = own.y;
@@ -139,6 +150,19 @@ export class Predictor {
     tank.slowMs = own.slowMs;
     tank.centering = own.centering;
     tank.alive = own.alive;
+    tank.grounded = own.grounded;
+    tank.sideSpeed = own.sideSpeed;
+    tank.angVel = own.angVel;
+    tank.tiltPitch = own.tiltPitch;
+    tank.tiltRoll = own.tiltRoll;
+    tank.swayPitch = own.swayPitch;
+    tank.swayRoll = own.swayRoll;
+    tank.swayPitchVel = own.swayPitchVel;
+    tank.swayRollVel = own.swayRollVel;
+    // exact speed buff: the replay must speed up / time out exactly like the server
+    tank.buffMs[BuffSlot.Speed] = own.speedBuffMs;
+    tank.buffMul[BuffSlot.Speed] = own.speedBuffMul;
+    tank.buffType[BuffSlot.Speed] = own.speedBuffType;
 
     let replayed = 0;
     if (this.seq - own.ackSeq < RING) {
@@ -150,7 +174,7 @@ export class Predictor {
         replayed++;
       }
     }
-    if (replayed === 0) setNetPose(tank, tank.x, tank.y, tank.z, tank.angle, tank.turretAngle);
+    if (replayed === 0) holdPose(tank);
 
     const after = this.simPose(this.alpha, this.tmpB);
     const dx = before.x - after.x;
@@ -160,8 +184,11 @@ export class Predictor {
     this.lastCorrection = d;
     if (d > 0.01) this.corrections++;
     if (d > SNAP_DIST || wasAlive !== tank.alive) {
-      this.err.x = this.err.y = this.err.z = this.err.angle = this.err.turretAngle = 0;
+      this.err.x = this.err.y = this.err.z = this.err.angle = this.err.turretAngle = this.err.pitch = this.err.roll = 0;
     } else {
+      // A push from someone else's hit arrives here: smoothed like any correction.
+      this.err.pitch += before.pitch - after.pitch;
+      this.err.roll += before.roll - after.roll;
       this.err.x += dx;
       this.err.y += dy;
       this.err.z += dz;
@@ -174,16 +201,22 @@ export class Predictor {
   smooth(dtSec: number): void {
     const k = Math.exp(-dtSec / SMOOTH_TAU_S);
     const e = this.err;
-    e.x *= k;
-    e.y *= k;
-    e.z *= k;
+    // Big corrections (a push from someone else's hit is not predicted) are
+    // eased out no faster than MAX_SMOOTH_SPEED, so they never look like a jerk.
+    const len = Math.hypot(e.x, e.y, e.z);
+    const keep = len > 0 ? Math.max(k, 1 - (MAX_SMOOTH_SPEED * dtSec) / len) : k;
+    e.x *= keep;
+    e.y *= keep;
+    e.z *= keep;
     e.angle *= k;
     e.turretAngle *= k;
+    e.pitch *= k;
+    e.roll *= k;
     if (Math.abs(e.x) + Math.abs(e.y) + Math.abs(e.z) < 1e-4) e.x = e.y = e.z = 0;
   }
 
-  private readonly tmpA: Pose = { x: 0, y: 0, z: 0, angle: 0, turretAngle: 0 };
-  private readonly tmpB: Pose = { x: 0, y: 0, z: 0, angle: 0, turretAngle: 0 };
+  private readonly tmpA: Pose = createPose();
+  private readonly tmpB: Pose = createPose();
 
   private simPose(alpha: number, out: Pose): Pose {
     const t = this.tank;
@@ -192,6 +225,8 @@ export class Predictor {
     out.z = lerp(t.prevZ, t.z, alpha);
     out.angle = lerpAngle(t.prevAngle, t.angle, alpha);
     out.turretAngle = lerpAngle(t.prevTurretAngle, t.turretAngle, alpha);
+    out.pitch = lerp(t.prevPitch, t.tiltPitch + t.swayPitch, alpha);
+    out.roll = lerp(t.prevRoll, t.tiltRoll + t.swayRoll, alpha);
     return out;
   }
 
@@ -207,6 +242,19 @@ export class Predictor {
     out.z += this.err.z;
     out.angle += this.err.angle;
     out.turretAngle += this.err.turretAngle;
+    out.pitch += this.err.pitch;
+    out.roll += this.err.roll;
     return out;
   }
+}
+
+/** prev = current for the own predicted tank (keeps its sway state, unlike setNetPose). */
+function holdPose(t: TankState): void {
+  t.prevX = t.x;
+  t.prevY = t.y;
+  t.prevZ = t.z;
+  t.prevAngle = t.angle;
+  t.prevTurretAngle = t.turretAngle;
+  t.prevPitch = t.tiltPitch + t.swayPitch;
+  t.prevRoll = t.tiltRoll + t.swayRoll;
 }

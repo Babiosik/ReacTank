@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="uk">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tank silhouettes (dev)</title>
+    <style>
+      body { margin: 0; font: 14px system-ui, sans-serif; }
+      #sheet { position: relative; display: inline-block; }
+      .label { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+      .row { position: absolute; left: 8px; font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <!-- Dev-only sheet (not built): all hulls and turrets side by side. `?bw` = black shapes on white. -->
+    <div id="sheet"></div>
+    <script type="module" src="/src/dev/silhouettes.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,1 @@
+ALTER TABLE `match_players` ADD `longest_streak` integer;

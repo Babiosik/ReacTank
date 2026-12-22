@@ -1,3 +1,5 @@
+import { streakCallout, unpackStreak } from '../mode/streaks';
+import { FALL_WEAPON } from '../sim/combat';
 import type { GameEvent, World } from '../sim/types';
 
 /** Rows shown at once; a newer kill pushes the oldest out. */
@@ -8,6 +10,9 @@ export const KILL_FEED_MS = 6000;
 export const KILL_FEED_FADE_MS = 700;
 /** Weapon label of a kill without a killer (self-destruct, fall). */
 export const SELF_KILL_LABEL = '💥';
+/** Weapon text of a fall (stage 14): self-kill / credited to the enemy that pushed or hit the tank. */
+export const SELF_FALL_LABEL = '🕳';
+export const FALL_LABEL = 'падіння';
 
 export const FeedState = { Empty: 0, Shown: 1, Fading: 2 } as const;
 export type FeedState = (typeof FeedState)[keyof typeof FeedState];
@@ -17,17 +22,25 @@ export interface KillFeedEntry {
   state: FeedState;
   at: number;
   killer: string;
-  killerAlly: boolean;
+  /** Team of the killer / victim (colors: blue / red), -1 = none. */
+  killerTeam: number;
   victim: string;
-  victimAlly: boolean;
+  victimTeam: number;
   /** Short turret name from the config (or SELF_KILL_LABEL). */
   weapon: string;
   /** The viewer killed or died: highlighted row. */
   mine: boolean;
+  /** Progression ranks shown before the names (0 = none). */
+  killerRank: number;
+  victimRank: number;
+  /** Kill streak callout next to the killer ('' = none): milestone, ended streak, first blood. */
+  tag: string;
+  /** Team quick chat row: `killer` said `weapon` (the phrase); no victim. */
+  chat: boolean;
 }
 
 function emptyEntry(): KillFeedEntry {
-  return { state: FeedState.Empty, at: 0, killer: '', killerAlly: false, victim: '', victimAlly: false, weapon: '', mine: false };
+  return { state: FeedState.Empty, at: 0, killer: '', killerTeam: -1, victim: '', victimTeam: -1, weapon: '', mine: false, killerRank: 0, victimRank: 0, tag: '', chat: false };
 }
 
 /**
@@ -45,18 +58,28 @@ export class KillFeed {
   }
 
   /** Adds a row on top (the oldest row is recycled). */
-  push(now: number, killer: string, killerAlly: boolean, victim: string, victimAlly: boolean, weapon: string, mine: boolean): void {
+  push(now: number, killer: string, killerTeam: number, victim: string, victimTeam: number, weapon: string, mine: boolean, killerRank = 0, victimRank = 0, tag = ''): void {
     const e = this.entries.pop()!;
     this.entries.unshift(e);
     e.state = FeedState.Shown;
     e.at = now;
     e.killer = killer;
-    e.killerAlly = killerAlly;
+    e.killerTeam = killerTeam;
     e.victim = victim;
-    e.victimAlly = victimAlly;
+    e.victimTeam = victimTeam;
     e.weapon = weapon;
     e.mine = mine;
+    e.killerRank = killerRank;
+    e.victimRank = victimRank;
+    e.tag = tag;
+    e.chat = false;
     this.version++;
+  }
+
+  /** Adds a team quick chat row on top: «Name: phrase» in its own color. */
+  pushChat(now: number, name: string, team: number, phrase: string, mine: boolean): void {
+    this.push(now, name, team, '', -1, phrase, mine);
+    this.entries[0]!.chat = true;
   }
 
   /** Ages the rows: Shown → Fading → Empty. Returns true when something changed. */
@@ -89,7 +112,7 @@ export class KillFeed {
 }
 
 /**
- * Adds a Kill event to the feed. Names come from `nameOf` (scoreboard); the
+ * Adds a Kill event to the feed; returns its kill streak callout ('' = none). Names come from `nameOf` (scoreboard); the
  * turret is the killer's weapon name from the config (afterburn kills are
  * credited to the killer's turret). A kill without another tank as the
  * killer shows only the victim.
@@ -100,9 +123,9 @@ export function pushKill(
   e: Readonly<GameEvent>,
   nameOf: (tankId: number) => string,
   viewerId: number,
-  viewerTeam: number,
   now: number,
-): void {
+  rankOf: (tankId: number) => number = () => 0,
+): string {
   let victimTeam = -1;
   let killerTeam = -1;
   let killerWeapon = '';
@@ -115,14 +138,21 @@ export function pushKill(
   }
   const self = e.sourceId < 0 || e.sourceId === e.tankId || killerTeam < 0;
   const weaponId = world.config.weapons[e.weaponId] ? e.weaponId : killerWeapon;
-  const weapon = self ? SELF_KILL_LABEL : (world.config.weapons[weaponId]?.name ?? weaponId);
+  const fall = e.weaponId === FALL_WEAPON;
+  const weapon = fall ? (self ? SELF_FALL_LABEL : FALL_LABEL) : self ? SELF_KILL_LABEL : (world.config.weapons[weaponId]?.name ?? weaponId);
   feed.push(
     now,
     self ? '' : nameOf(e.sourceId),
-    !self && killerTeam === viewerTeam,
+    self ? -1 : killerTeam,
     nameOf(e.tankId),
-    victimTeam === viewerTeam,
+    victimTeam,
     weapon,
     e.tankId === viewerId || (!self && e.sourceId === viewerId),
+    self ? 0 : rankOf(e.sourceId),
+    rankOf(e.tankId),
+    self ? '' : streakCallout(world.config.streaks, unpackStreak(e.value, streakScratch)),
   );
+  return self ? '' : feed.entries[0]!.tag;
 }
+
+const streakScratch = { streak: 0, ended: 0, firstBlood: false };

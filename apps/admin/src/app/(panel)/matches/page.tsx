@@ -138,9 +138,12 @@ export default async function MatchesPage({ searchParams }: { searchParams: Prom
                 </TableCell>
                 <TableCell>
                   {m.battleName}
-                  <span className="ml-2 text-xs text-muted-foreground">bots {m.botDifficulty}</span>
+                  {m.botDifficulty && <span className="ml-2 text-xs text-muted-foreground">bots {m.botDifficulty}</span>}
                 </TableCell>
-                <TableCell>{MAPS[m.mapId]?.name ?? m.mapId}</TableCell>
+                <TableCell>
+                  {MAPS[m.mapId]?.name ?? m.mapId}
+                  {m.mode !== 'tdm' && <Badge variant="outline" className="ml-2">{m.mode.toUpperCase()}</Badge>}
+                </TableCell>
                 <TableCell className="text-center font-semibold tabular-nums whitespace-nowrap">
                   <span className={cn(TEAM_TEXT[0], m.winner === 0 && 'underline')}>{m.score0}</span>
                   <span className="mx-1 text-muted-foreground">:</span>

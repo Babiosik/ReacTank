@@ -14,7 +14,7 @@ import {
   setInput,
   stepWorld,
   TEAM_DUMMY,
-  TEAM_PLAYERS,
+  TEAM_BLUE,
   terrainLineClear,
   TICK_RATE,
   type GameConfig,
@@ -29,7 +29,7 @@ function world(rows: readonly string[], cellSize = 4, cfg: GameConfig = createDe
 }
 
 function shooterAt(w: World, weaponId: string, x: number, y: number, angle: number): TankState {
-  return addTank(w, { team: TEAM_PLAYERS, hullId: 'medium', weaponId, spawn: { x, y, angle } });
+  return addTank(w, { team: TEAM_BLUE, hullId: 'kharakternyk', weaponId, spawn: { x, y, angle } });
 }
 
 function dummyAt(w: World, x: number, y: number, angle = 0, hullId = 'dummy'): TankState {
@@ -184,7 +184,7 @@ describe('fast shells (Kotyhoroshko 500 m/s, ~17 m per tick)', () => {
     // A light hull broadside: 2.58 m thick along the shot, far less than a tick's travel.
     const w2 = world(rows(80, 24), 1);
     const s2 = shooterAt(w2, 'kotyhoroshko', 6, 12, 0);
-    const light = dummyAt(w2, 47, 12, Math.PI / 2, 'light');
+    const light = dummyAt(w2, 47, 12, Math.PI / 2, 'vovkulaka');
     shoot(w2, s2, 1);
     expect(light.hp).toBe(light.maxHp - 30);
   });
@@ -194,7 +194,7 @@ describe('fast shells (Kotyhoroshko 500 m/s, ~17 m per tick)', () => {
     cfg.weapons.kotyhoroshko!.autoAimYaw = 0; // judge the lead alone
     const w = world(rows(20, 16), 4, cfg);
     const s = shooterAt(w, 'kotyhoroshko', 8, 30, 0);
-    const target = addTank(w, { team: TEAM_DUMMY, hullId: 'light', weaponId: 'kotyhoroshko', spawn: { x: 58, y: 10, angle: Math.PI / 2 } });
+    const target = addTank(w, { team: TEAM_DUMMY, hullId: 'vovkulaka', weaponId: 'kotyhoroshko', spawn: { x: 58, y: 10, angle: Math.PI / 2 } });
     // Get the target up to full speed across the line of fire.
     for (let i = 0; i < 2 * TICK_RATE; i++) {
       setInput(target, { ...createInput(), throttle: 1 });

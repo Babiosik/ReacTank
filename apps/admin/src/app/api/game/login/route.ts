@@ -26,5 +26,5 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ error: 'wrong login or password' }, { status: 401 });
   }
   fails.delete(login);
-  return Response.json({ token: createGameToken(env.authSecret, user.id, now), user: gameUser(user) });
+  return Response.json({ token: createGameToken(env.authSecret, user.id, now), user: await gameUser(await getDb(), user) });
 }

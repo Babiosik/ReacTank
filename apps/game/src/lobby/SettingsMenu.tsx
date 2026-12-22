@@ -132,6 +132,7 @@ export function SettingsPanel({ onClose, inBattle }: { onClose: () => void; inBa
                 value={s.audio.muted}
                 onChange={(v) => update({ audio: { muted: v } })}
               />
+              <Toggle label="Звук швидких фраз команди" value={s.audio.quickChatSound} onChange={(v) => update({ audio: { quickChatSound: v } })} />
             </>
           )}
 
@@ -180,7 +181,10 @@ export function SettingsPanel({ onClose, inBattle }: { onClose: () => void; inBa
                 disabled={s.controls.scheme !== 'mouse'}
                 onChange={(v) => update({ controls: { mouseSensitivity: v } })}
               />
-              <p className="muted small">Завжди: 1–8 башта, H корпус, Tab рахунок, F1 підказка, Esc меню{s.controls.scheme === 'mouse' ? ' (і звільнити курсор)' : ''}.</p>
+              <p className="muted small">Завжди: Tab рахунок, F1 підказка, Esc меню{s.controls.scheme === 'mouse' ? ' (і звільнити курсор)' : ''}, M звук. Корпус і башта — лише в гаражі (Esc → Гараж).</p>
+              <p className="muted small">
+                Швидкі фрази команді: клавіші <b>1–4</b> (одразу, без меню). Не частіше ніж раз на 2 с.
+              </p>
             </>
           )}
         </div>

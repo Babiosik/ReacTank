@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
@@ -12,4 +13,6 @@ export default defineConfig({
     // postprocessing + CSM are split into a lazy chunk loaded only for high/ultra.
     chunkSizeWarningLimit: 900,
   },
+  // Quiet by default (token budget): dot reporter, console output only from failing tests.
+  test: { reporters: ['dot'], silent: 'passed-only' },
 });

@@ -1,4 +1,4 @@
-import { type GameConfig, parseGameConfig } from '@tanks/shared';
+import { type GameConfig, parseGameConfig, parseMapList, type VersionedMap } from '@tanks/shared';
 
 /** ws(s)://host:port + path -> http(s)://host:port/path (the HTTP API shares the Colyseus port). */
 export function apiUrl(serverUrl: string, path: string): string {
@@ -27,6 +27,22 @@ export async function fetchServerConfig(serverUrl: string): Promise<{ version: n
     const parsed = parseGameConfig(body.config);
     if (!parsed.ok || typeof body.version !== 'number') return null;
     return { version: body.version, config: parsed.config };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The maps the server offers for new battles (admin-published ones included),
+ * for the "create battle" form and the battle list. null if unreachable; the
+ * caller keeps the built-in maps. A battle itself gets its map in the Welcome.
+ */
+export async function fetchServerMaps(serverUrl: string): Promise<VersionedMap[] | null> {
+  try {
+    const res = await fetch(apiUrl(serverUrl, '/api/maps'), { signal: AbortSignal.timeout(3000) });
+    if (!res.ok) return null;
+    const { maps } = parseMapList(await res.json());
+    return maps.length ? maps : null;
   } catch {
     return null;
   }

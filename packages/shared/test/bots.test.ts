@@ -1,33 +1,34 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ARENA_CELL_SIZE,
-  ARENA_ROWS,
   addBot,
   addTank,
-  BOT_PROFILES,
   createBotSystem,
   createDefaultConfig,
   createNavGrid,
   createWorld,
   findPath,
   orderMoveTo,
+  pickSpawn,
   parseMap,
+  loadMap,
+  MAPS,
   PLAYABLE_HULLS,
   preferredDistance,
   rngPick,
   stepWorld,
-  TEAM_BOTS,
+  TEAM_RED,
   TEAM_DUMMY,
-  TEAM_PLAYERS,
+  TEAM_BLUE,
   TICK_RATE,
   updateBots,
   type BotSystem,
   type TankState,
   type World,
 } from '../src';
+import { botProfile } from './bot-helpers';
 
-const hard = BOT_PROFILES.hard!;
-const normal = BOT_PROFILES.normal!;
+const hard = botProfile(createDefaultConfig(), 'hard');
+const normal = botProfile(createDefaultConfig(), 'normal');
 
 // 12x8 cells of 4 m. A wall at column 6 with a 2-cell gap at the bottom (rows 5-6, y 20..28).
 const WALL_GAP = [
@@ -124,7 +125,7 @@ describe('A* navigation', () => {
 describe('bot movement', () => {
   it('drives through a maze to a point', () => {
     const { world, sys } = botWorld(MAZE);
-    const tank = addTank(world, { team: TEAM_BOTS, hullId: 'medium', weaponId: 'kotyhoroshko', spawn: { x: 6, y: 6, angle: 0 } });
+    const tank = addTank(world, { team: TEAM_RED, hullId: 'kharakternyk', weaponId: 'kotyhoroshko', spawn: { x: 6, y: 6, angle: 0 } });
     const bot = addBot(sys, tank, normal);
     orderMoveTo(bot, 50, 32);
     const limit = 40 * TICK_RATE;
@@ -136,7 +137,7 @@ describe('bot movement', () => {
   it('gets unstuck when pushed into a wall', () => {
     const { world, sys } = botWorld(WALL_GAP);
     // Start hugging the wall, facing it.
-    const tank = addTank(world, { team: TEAM_BOTS, hullId: 'heavy', weaponId: 'kotyhoroshko', spawn: { x: 21.6, y: 6, angle: 0 } });
+    const tank = addTank(world, { team: TEAM_RED, hullId: 'velet', weaponId: 'kotyhoroshko', spawn: { x: 21.6, y: 6, angle: 0 } });
     const bot = addBot(sys, tank, normal);
     orderMoveTo(bot, 38, 10);
     const limit = 40 * TICK_RATE;
@@ -149,7 +150,7 @@ describe('bot combat', () => {
   for (const weaponId of ['kotyhoroshko', 'perun', 'blud', 'didky', 'vii', 'karachun', 'zmii', 'mavka']) {
     it(`destroys a static target with ${weaponId}`, () => {
       const { world, sys } = botWorld(OPEN);
-      const tank = addTank(world, { team: TEAM_BOTS, hullId: 'medium', weaponId, spawn: { x: 8, y: 16, angle: -Math.PI / 2 } });
+      const tank = addTank(world, { team: TEAM_RED, hullId: 'kharakternyk', weaponId, spawn: { x: 8, y: 16, angle: -Math.PI / 2 } });
       addBot(sys, tank, hard);
       const dummy = addTank(world, { team: TEAM_DUMMY, hullId: 'dummy', weaponId: 'kotyhoroshko', spawn: { x: 50, y: 12, angle: 0 } });
       const limit = 30 * TICK_RATE;
@@ -170,10 +171,10 @@ describe('bot combat', () => {
 
   it('does not fire through an ally', () => {
     const { world, sys } = botWorld(OPEN);
-    const tank = addTank(world, { team: TEAM_BOTS, hullId: 'medium', weaponId: 'kotyhoroshko', spawn: { x: 8, y: 16, angle: 0 } });
+    const tank = addTank(world, { team: TEAM_RED, hullId: 'kharakternyk', weaponId: 'kotyhoroshko', spawn: { x: 8, y: 16, angle: 0 } });
     addBot(sys, tank, hard);
     // Ally parked between the bot and the target (static dummy on the bot's team).
-    addTank(world, { team: TEAM_BOTS, hullId: 'dummy', weaponId: 'kotyhoroshko', spawn: { x: 20, y: 16, angle: 0 } });
+    addTank(world, { team: TEAM_RED, hullId: 'dummy', weaponId: 'kotyhoroshko', spawn: { x: 20, y: 16, angle: 0 } });
     const dummy = addTank(world, { team: TEAM_DUMMY, hullId: 'dummy', weaponId: 'kotyhoroshko', spawn: { x: 32, y: 16, angle: 0 } });
     let shotsBlocked = 0;
     for (let i = 0; i < 2 * TICK_RATE; i++) {
@@ -191,9 +192,9 @@ describe('bot combat', () => {
 describe('support', () => {
   it('a Mavka bot heals a wounded ally', () => {
     const { world, sys } = botWorld(OPEN);
-    const healer = addTank(world, { team: TEAM_BOTS, hullId: 'light', weaponId: 'mavka', spawn: { x: 8, y: 8, angle: 0 } });
+    const healer = addTank(world, { team: TEAM_RED, hullId: 'vovkulaka', weaponId: 'mavka', spawn: { x: 8, y: 8, angle: 0 } });
     addBot(sys, healer, normal);
-    const ally = addTank(world, { team: TEAM_BOTS, hullId: 'dummy', weaponId: 'kotyhoroshko', spawn: { x: 48, y: 24, angle: 0 } });
+    const ally = addTank(world, { team: TEAM_RED, hullId: 'dummy', weaponId: 'kotyhoroshko', spawn: { x: 48, y: 24, angle: 0 } });
     ally.hp = 60;
     const limit = 20 * TICK_RATE;
     run(world, sys, limit, () => ally.hp >= ally.maxHp * 0.9);
@@ -204,11 +205,13 @@ describe('support', () => {
 // ------------------------------------------------------------- whole arena
 
 function arenaMatch(seed: number, profileId = 'normal') {
-  const world = createWorld(createDefaultConfig(), parseMap(ARENA_ROWS, ARENA_CELL_SIZE), seed);
+  const world = createWorld(createDefaultConfig(), loadMap(MAPS.arena!), seed);
   const sys = createBotSystem(world);
   const weaponIds = Object.keys(world.config.weapons);
-  const profile = world.config.botProfiles[profileId]!;
-  const spawnBot = (team: number, spawn: { x: number; y: number; angle: number }): TankState => {
+  const profile = botProfile(world.config, profileId);
+  const spawnBot = (team: number): TankState => {
+    const spawn = { x: 0, y: 0, angle: 0 };
+    pickSpawn(world, team, 3, null, spawn);
     const tank = addTank(world, {
       team,
       hullId: rngPick(world.rng, PLAYABLE_HULLS),
@@ -218,8 +221,8 @@ function arenaMatch(seed: number, profileId = 'normal') {
     addBot(sys, tank, profile);
     return tank;
   };
-  for (const s of world.map.botSpawns) spawnBot(TEAM_BOTS, s);
-  for (const s of world.map.allyBotSpawns) spawnBot(TEAM_PLAYERS, s);
+  for (let i = 0; i < 7; i++) spawnBot(TEAM_RED);
+  spawnBot(TEAM_BLUE);
   for (const s of world.map.targetSpawns) addTank(world, { team: TEAM_DUMMY, hullId: 'dummy', weaponId: 'kotyhoroshko', spawn: s });
   return { world, sys };
 }
@@ -234,10 +237,10 @@ function snapshot(world: World): string {
 }
 
 describe('arena', () => {
-  it('has 8 bot spawns (7 enemy, 1 ally)', () => {
-    const map = parseMap(ARENA_ROWS, ARENA_CELL_SIZE);
-    expect(map.botSpawns.length).toBe(7);
-    expect(map.allyBotSpawns.length).toBe(1);
+  it('has a blue zone for 2 and a red zone for 7 (with room to spare)', () => {
+    const map = loadMap(MAPS.arena!);
+    expect(map.zones[0].length).toBeGreaterThanOrEqual(4);
+    expect(map.zones[1].length).toBeGreaterThanOrEqual(14);
   });
 
   it('is deterministic: same seed => identical state after 3000 ticks', () => {

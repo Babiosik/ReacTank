@@ -1,0 +1,1 @@
+ALTER TABLE `users` ADD `rank_paid` integer DEFAULT 1 NOT NULL;

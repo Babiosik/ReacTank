@@ -3,10 +3,12 @@ import { DT } from '../constants';
 import { groundHeight } from '../map';
 import { slopeToward } from '../sim/autoaim';
 import { rayTankBox, tankCenterZ } from '../sim/box';
+import { barrelPose, createBarrelPose, pivotX, pivotY } from '../sim/physics';
 import { createRayHit, raycastTerrain, terrainLineClear } from '../sim/raycast';
 import type { TankState, World } from '../sim/types';
 
 const hit = createRayHit();
+const pose = createBarrelPose();
 
 /** Reused result of aim prediction (no allocation). */
 export interface AimPoint {
@@ -34,9 +36,10 @@ export function velY(t: TankState): number {
  *   (uses the remaining charge while charging, since the turret keeps tracking);
  * - cone / beam / instant hitscan: current position, one tick ahead.
  */
-export function predictAim(shooter: TankState, target: TankState, weapon: WeaponConfig, out: AimPoint): AimPoint {
-  const vx = velX(target);
-  const vy = velY(target);
+export function predictAim(shooter: TankState, target: TankState, weapon: WeaponConfig, out: AimPoint, lead = true): AimPoint {
+  // without leading (bot skill below the lead feature) the bot aims where the target is now
+  const vx = lead ? velX(target) : 0;
+  const vy = lead ? velY(target) : 0;
   let t = DT; // the input is applied next tick
   if (weapon.fire === 'projectile') {
     const speed = weapon.projectileSpeed ?? 50;
@@ -61,42 +64,46 @@ export function predictAim(shooter: TankState, target: TankState, weapon: Weapon
  * shots use the sim's own vertical auto-aim (the same slope the shell will
  * fly at, in 3D), streams their vertical tolerance; nothing in the terrain in
  * the way, and no ally in the line (unless it IS the target of a heal weapon).
+ * Everything is measured from the real barrel (terrain tilt + sway), like the shot.
  */
 export function lineOfFireClear(world: World, shooter: TankState, target: TankState, x: number, y: number, weapon: WeaponConfig): boolean {
-  const dist = Math.hypot(x - shooter.x, y - shooter.y);
+  barrelPose(shooter, pose);
+  const ox = pose.ox;
+  const oy = pose.oy;
+  const oz = pose.oz;
+  const dist = Math.hypot(x - ox, y - oy);
   if (dist < 1e-6) return true;
-  const dx = (x - shooter.x) / dist;
-  const dy = (y - shooter.y) / dist;
-  const oz = shooter.z + shooter.muzzleHeight;
+  const dx = (x - ox) / dist;
+  const dy = (y - oy) / dist;
   const reach = Math.max(0, dist - target.radius);
   let slope: number;
   if (isContinuous(weapon)) {
-    if (!shotReachesHeight(shooter, target, weapon, oz, dist)) return false;
+    if (!shotReachesHeight(target, weapon, oz, pose.pitch, dist)) return false;
     slope = (tankCenterZ(target) - oz) / Math.max(dist, 0.5);
   } else {
     // Vertical aim at the target as it stands now (the lead only shifts the line sideways).
-    const cd = Math.hypot(target.x - shooter.x, target.y - shooter.y);
+    const cd = Math.hypot(target.x - ox, target.y - oy);
     if (cd < 1e-6) return true;
-    slope = slopeToward(world, weapon, shooter.x, shooter.y, oz, (target.x - shooter.x) / cd, (target.y - shooter.y) / cd, target, weaponReach(weapon));
+    slope = slopeToward(world, weapon, ox, oy, oz, (target.x - ox) / cd, (target.y - oy) / cd, target, weaponReach(weapon), pose.pitch);
     if (slope !== slope) return false;
   }
-  if (raycastTerrain(world.map, shooter.x, shooter.y, oz, dx, dy, slope, reach, hit)) return false;
+  if (raycastTerrain(world.map, ox, oy, oz, dx, dy, slope, reach, hit)) return false;
   if (target.team === shooter.team && !weaponHeals(weapon)) return false;
   const tanks = world.tanks;
   for (let i = 0; i < tanks.length; i++) {
     const o = tanks[i]!;
     if (!o.alive || o === shooter || o === target || o.team !== shooter.team) continue;
-    const tt = rayTankBox(shooter.x, shooter.y, oz, dx, dy, slope, o, 0.3);
+    const tt = rayTankBox(ox, oy, oz, dx, dy, slope, o, 0.3);
     if (tt >= 0 && tt < reach) return false;
   }
   return true;
 }
 
-/** Whether a stream's vertical tolerance covers the target's box at this distance. */
-function shotReachesHeight(shooter: TankState, target: TankState, weapon: WeaponConfig, oz: number, dist: number): boolean {
+/** Whether a stream's vertical tolerance (around the barrel's elevation) covers the target's box at this distance. */
+function shotReachesHeight(target: TankState, weapon: WeaponConfig, oz: number, basePitch: number, dist: number): boolean {
   const half = (weapon.coneAngle ?? 0) / 2;
-  const up = Math.tan(Math.max(weapon.autoAimPitch ?? 0, half));
-  const down = Math.tan(Math.max(weapon.autoAimPitchDown ?? weapon.autoAimPitch ?? 0, half));
+  const up = Math.tan(basePitch + Math.max(weapon.autoAimPitch ?? 0, half));
+  const down = -Math.tan(basePitch - Math.max(weapon.autoAimPitchDown ?? weapon.autoAimPitch ?? 0, half));
   const d = Math.max(dist - target.radius, 0.5);
   // Some part of the box must be within reach of the tilted stream.
   return oz + up * d >= target.z && oz - down * d <= target.z + target.bodyHeight;
@@ -130,10 +137,12 @@ const SIGHT_TMP = new Float32Array(3);
 /** Bit i set = sight point i of `b` is visible from `a`'s muzzle (3D, over the terrain). */
 export function sightMask(world: World, a: TankState, b: TankState): number {
   const oz = a.z + a.muzzleHeight;
+  const ox = pivotX(a);
+  const oy = pivotY(a);
   let mask = 0;
   for (let i = 0; i < SIGHT_POINTS; i++) {
     const p = sightPoint(b, i, SIGHT_TMP);
-    if (terrainLineClear(world.map, a.x, a.y, oz, p[0]!, p[1]!, p[2]!, hit)) mask |= 1 << i;
+    if (terrainLineClear(world.map, ox, oy, oz, p[0]!, p[1]!, p[2]!, hit)) mask |= 1 << i;
   }
   return mask;
 }
@@ -157,5 +166,5 @@ export function canSee(world: World, a: TankState, b: TankState): boolean {
 
 /** Line of sight from a tank's muzzle to a point (at hull height above the ground there). */
 export function tankSeesPoint(world: World, a: TankState, x: number, y: number): boolean {
-  return terrainLineClear(world.map, a.x, a.y, a.z + a.muzzleHeight, x, y, groundHeight(world.map, x, y) + 1.2, hit);
+  return terrainLineClear(world.map, pivotX(a), pivotY(a), a.z + a.muzzleHeight, x, y, groundHeight(world.map, x, y) + 1.2, hit);
 }

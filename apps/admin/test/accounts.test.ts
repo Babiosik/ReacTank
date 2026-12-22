@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { compareByScore, createDefaultConfig, defaultMatchSettings, formatScore, Match, MatchPhase, summarize, toMatchRecord } from '@tanks/shared';
+import { compareByScore, createDefaultConfig, defaultMatchSettings, formatScore, Match, MatchPhase, summarize, toMatchRecord, WEAPONS } from '@tanks/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { prepareDb, type Db } from '@/db/client';
 
@@ -19,9 +19,11 @@ vi.mock('next/navigation', () => ({
 }));
 vi.mock('@/lib/game-server', () => ({ notifyReload: async () => ({ ok: false, error: 'test' }) }));
 
-const { createAccountAction, discardDraftAction, publishAction, rollbackAction, saveDraftAction } = await import('@/app/actions');
+const { createAccountAction, discardDraftAction, grantCrystalsAction, publishAction, resetProgressAction, rollbackAction, saveDraftAction } = await import('@/app/actions');
+const { PUT: putMe } = await import('@/app/api/game/me/route');
+const { POST: postBuy } = await import('@/app/api/game/buy/route');
 const { canAccess } = await import('@/lib/access');
-const { checkCredentials, createUser, seedAdmin, updateProfile } = await import('@/lib/users');
+const { checkCredentials, createUser, getUser, seedAdmin, updateProfile } = await import('@/lib/users');
 const { createGameToken, verifyGameToken } = await import('@/lib/tokens');
 const { getActive, getDraft, listPublished } = await import('@/lib/versions');
 const { getMatch, listMatches, loadRows, recordMatch, teamRows } = await import('@/lib/matches');
@@ -91,6 +93,38 @@ describe('accounts and roles', () => {
     expect(await checkCredentials(db, 'evil', 'secret-9')).toBeNull();
   });
 
+  it('only the admin gives / takes crystals or resets progress', async () => {
+    as(playerId);
+    await expect(grantCrystalsAction(playerId, 1000, 'me')).rejects.toThrow(/admin only/);
+    await expect(resetProgressAction(playerId, '')).rejects.toThrow(/admin only/);
+    expect((await getUser(db, playerId))!.crystals).toBe(0);
+    as(adminId);
+    expect((await grantCrystalsAction(playerId, 250, 'gift')).ok).toBe(true);
+    expect((await getUser(db, playerId))!.crystals).toBe(250);
+    expect((await resetProgressAction(playerId, '')).ok).toBe(true);
+    expect((await getUser(db, playerId))!.crystals).toBe(0);
+  });
+
+  it('the game garage keeps only owned items; buying goes through the game API', async () => {
+    const token = createGameToken('auth-secret', playerId, Date.now());
+    const put = (garage: unknown) =>
+      putMe(new Request('http://x/api/game/me', { method: 'PUT', headers: { authorization: 'Bearer server-token' }, body: JSON.stringify({ token, garage }) }));
+    const r = await put({ hullId: 'velet', weaponId: 'vii' });
+    expect(r.status).toBe(200);
+    expect((await getUser(db, playerId))!.garage).toBeNull();
+    await put({ hullId: 'kharakternyk', weaponId: 'kotyhoroshko' });
+    expect((await getUser(db, playerId))!.garage).toEqual({ hullId: 'kharakternyk', weaponId: 'kotyhoroshko' });
+    const buy = (body: unknown) => postBuy(new Request('http://x/api/game/buy', { method: 'POST', headers: { authorization: 'Bearer server-token' }, body: JSON.stringify(body) }));
+    const refused = await buy({ token, kind: 'weapon', id: 'blud' });
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: 'rank' });
+    await db.$client.execute({ sql: 'UPDATE users SET xp = 100000, crystals = 100 WHERE id = ?', args: [playerId] });
+    const ok = await buy({ token, kind: 'weapon', id: 'blud' });
+    expect(ok.status).toBe(200);
+    expect(((await ok.json()) as { user: { progress: { weapons: string[]; crystals: number } } }).user.progress).toMatchObject({ weapons: ['blud'], crystals: 100 - WEAPONS.blud!.price });
+    expect((await buy({ token: 'forged', kind: 'weapon', id: 'blud' })).status).toBe(401);
+  });
+
   it('without a session every action redirects to /login', async () => {
     await expect(publishAction(tweaked(), 'x')).rejects.toThrow(/redirect \/login/);
   });
@@ -140,17 +174,17 @@ describe('accounts and roles', () => {
   });
 
   it('the garage and the name live in the account', async () => {
-    const u = await updateProfile(db, playerId, { name: '  Друг\u0000 ', garage: { hullId: 'heavy', weaponId: 'vii' } });
-    expect(u).toMatchObject({ name: 'Друг', garage: { hullId: 'heavy', weaponId: 'vii' } });
+    const u = await updateProfile(db, playerId, { name: '  Друг\u0000 ', garage: { hullId: 'velet', weaponId: 'vii' } });
+    expect(u).toMatchObject({ name: 'Друг', garage: { hullId: 'velet', weaponId: 'vii' } });
     const kept = await updateProfile(db, playerId, { garage: { hullId: 'tank9000', weaponId: 'vii' } });
-    expect(kept!.garage).toEqual({ hullId: 'heavy', weaponId: 'vii' });
+    expect(kept!.garage).toEqual({ hullId: 'velet', weaponId: 'vii' });
   });
 });
 
 describe('match history', () => {
   function playRound(seed: number) {
     const m = new Match({
-      settings: defaultMatchSettings({ mapId: 'sandbox', killLimit: 5, timeLimitMs: 3 * 60_000, botDifficulty: 'hard' }),
+      settings: defaultMatchSettings({ mapId: 'sandbox', killLimit: 5, timeLimitMs: 3 * 60_000 }),
       seed,
       configVersion: 1,
     });
@@ -185,7 +219,12 @@ describe('match history', () => {
     expect(friend.hits).toBeLessThanOrEqual(friend.shots);
     const guest = stored.players.find((p) => p.name === 'Guest')!;
     expect(guest.accountId).toBeNull();
-    expect(stored.players.filter((p) => p.bot).length).toBeGreaterThan(0);
+    // bots carry player-like nicknames in the game, but history keeps them marked as bots
+    const bots = stored.players.filter((p) => p.bot);
+    expect(bots.length).toBeGreaterThan(0);
+    const botNames = new Set(result.participants.filter((p) => p.bot).map((p) => p.name));
+    for (const b of bots) expect(botNames.has(b.name)).toBe(true);
+    expect(stored.players.filter((p) => !p.bot).map((p) => p.name).sort()).toEqual(['Boss', 'Friend', 'Guest']);
 
     const mine = await loadRows(db, { accountIds: [playerId] });
     expect(mine).toHaveLength(1);

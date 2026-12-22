@@ -1,6 +1,6 @@
 import './lobby.css';
 import { createRoot } from 'react-dom/client';
-import type { GameConfig, MatchSettings } from '@tanks/shared';
+import type { GameConfig, MatchSettings, PlayerProgress } from '@tanks/shared';
 import type { Graphics } from '../app/Graphics';
 import type { Loadout } from '../app/storage';
 import type { GaragePreview } from '../render/GaragePreview';
@@ -42,6 +42,8 @@ export interface GarageModalProps {
   config: GameConfig;
   preview: GaragePreview;
   loadout: Loadout;
+  /** Owned items: only these can be picked mid-battle (buying happens in the lobby). */
+  progress: Readonly<PlayerProgress>;
   onChange: (l: Loadout) => void;
   onClose: () => void;
   note: string;
@@ -75,7 +77,15 @@ function GarageModal(props: GarageModalProps) {
             Закрити (Esc)
           </button>
         </div>
-        <Garage config={props.config} preview={props.preview} initial={props.loadout} onChange={props.onChange} note={props.note} />
+        <Garage
+          config={props.config}
+          preview={props.preview}
+          initial={props.loadout}
+          onChange={props.onChange}
+          note={props.note}
+          progress={props.progress}
+          buyHint="Купівля — у гаражі лобі"
+        />
       </div>
     </div>
   );

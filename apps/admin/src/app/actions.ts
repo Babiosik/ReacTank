@@ -5,7 +5,9 @@ import { revalidatePath } from 'next/cache';
 import { signIn, signOut } from '@/auth';
 import { getDb } from '@/db/client';
 import { requireAdmin, requireUser } from '@/lib/authz';
-import { notifyReload } from '@/lib/game-server';
+import { grantCrystals, resetProgress } from '@/lib/economy';
+import { notifyMapsReload, notifyReload } from '@/lib/game-server';
+import { archiveMap, createMap, discardMapDraft, importMap, publishMapDraft, rollbackMap, saveMapDraft } from '@/lib/maps';
 import { createUser, setPassword, updateProfile } from '@/lib/users';
 import { discardDraft, publishDraft, rollbackTo, saveDraft, type Result } from '@/lib/versions';
 
@@ -107,6 +109,22 @@ export async function resetPasswordAction(id: number, password: string): Promise
   return r.ok ? { ok: true, message: 'Password changed' } : fail(r);
 }
 
+/** Admin: give (positive) or take (negative) crystals; the balance never goes below zero. Logged. */
+export async function grantCrystalsAction(id: number, amount: number, note: string): Promise<ActionState> {
+  const admin = await requireAdmin();
+  const r = await grantCrystals(await getDb(), id, amount, note || `by ${admin.login}`);
+  refresh();
+  return r.ok ? { ok: true, message: `Balance: ${r.value.crystals} crystals` } : fail(r);
+}
+
+/** Admin: XP, crystals and purchases back to zero (the starter kit stays). Logged. */
+export async function resetProgressAction(id: number, note: string): Promise<ActionState> {
+  const admin = await requireAdmin();
+  const r = await resetProgress(await getDb(), id, note || `by ${admin.login}`);
+  refresh();
+  return r.ok ? { ok: true, message: 'Progress reset' } : fail(r);
+}
+
 /** Own profile: display name and own password. */
 export async function updateOwnProfileAction(_prev: ActionState | null, form: FormData): Promise<ActionState> {
   const me = await requireUser();
@@ -120,4 +138,69 @@ export async function updateOwnProfileAction(_prev: ActionState | null, form: Fo
   }
   refresh();
   return { ok: true, message: 'Saved' };
+}
+
+// --- maps (stage 13a) ---
+
+async function announceMaps(): Promise<ActionState['server']> {
+  const r = await notifyMapsReload();
+  if (!r.ok) return { ok: false, message: `${r.error}. It loads the published maps on its next start.` };
+  const skipped = r.value.errors.length ? `; skipped: ${r.value.errors.join('; ')}` : '';
+  return { ok: !r.value.errors.length, message: `Game server has ${r.value.maps.map((m) => `${m.id} v${m.version}`).join(', ')}${skipped}` };
+}
+
+/** Editor autosave: the map JSON becomes its draft. */
+export async function saveMapDraftAction(map: unknown): Promise<ActionState> {
+  await requireAdmin();
+  const r = await saveMapDraft(await getDb(), map);
+  return r.ok ? { ok: true, message: 'Draft saved' } : fail(r);
+}
+
+export async function createMapAction(input: { id: string; name: string; width: number; height: number; cellSize: number }): Promise<ActionState & { mapId?: string }> {
+  await requireAdmin();
+  const r = await createMap(await getDb(), input);
+  refresh();
+  return r.ok ? { ok: true, message: `Map '${r.value.mapId}' created`, mapId: r.value.mapId } : fail(r);
+}
+
+export async function importMapAction(text: string): Promise<ActionState & { mapId?: string }> {
+  await requireAdmin();
+  const r = await importMap(await getDb(), text);
+  refresh();
+  return r.ok ? { ok: true, message: `Imported as a draft of '${r.value.mapId}'`, mapId: r.value.mapId } : fail(r);
+}
+
+export async function discardMapDraftAction(mapId: string): Promise<ActionState> {
+  await requireAdmin();
+  await discardMapDraft(await getDb(), mapId);
+  refresh();
+  return { ok: true, message: 'Draft discarded' };
+}
+
+/** Saves the editor state as the draft, publishes it and tells the game server. */
+export async function publishMapAction(map: unknown, comment: string): Promise<ActionState> {
+  await requireAdmin();
+  const db = await getDb();
+  const saved = await saveMapDraft(db, map);
+  if (!saved.ok) return fail(saved);
+  const r = await publishMapDraft(db, saved.value.mapId, comment);
+  refresh();
+  if (!r.ok) return fail(r);
+  return { ok: true, message: `Published ${r.value.mapId} v${r.value.id}`, server: await announceMaps() };
+}
+
+export async function rollbackMapAction(id: number): Promise<ActionState> {
+  await requireAdmin();
+  const r = await rollbackMap(await getDb(), id);
+  refresh();
+  if (!r.ok) return fail(r);
+  return { ok: true, message: `Rolled back: ${r.value.mapId} v${r.value.id} = v${id}`, server: await announceMaps() };
+}
+
+export async function archiveMapAction(mapId: string): Promise<ActionState> {
+  await requireAdmin();
+  const r = await archiveMap(await getDb(), mapId);
+  refresh();
+  if (!r.ok) return fail(r);
+  return { ok: true, message: `'${mapId}' is out of new battles`, server: await announceMaps() };
 }

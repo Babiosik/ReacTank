@@ -1,8 +1,9 @@
-import { compareByScore, mainLoadout, MatchRecordSchema, participantRow, type PlayerMatchRow } from '@tanks/shared';
+import { compareByScore, createDefaultConfig, mainLoadout, MatchRecordSchema, participantRow, type DropMatchRow, type PlayerMatchRow } from '@tanks/shared';
 import { and, desc, eq, gte, inArray, lte, type SQL, sql } from 'drizzle-orm';
 import type { Db } from '@/db/client';
 import { type MatchPlayerRow, type MatchRow, matches, matchPlayers, users } from '@/db/schema';
-import type { Result } from '@/lib/versions';
+import { creditRewards, withEconomyLock } from '@/lib/economy';
+import { getActive, type Result } from '@/lib/versions';
 
 /**
  * Match history: the game server posts every finished round (MatchRecord);
@@ -21,8 +22,14 @@ export async function recordMatch(db: Db, input: unknown): Promise<Result<{ id: 
 
   const ids = [...new Set(r.participants.map((p) => p.accountId).filter((x): x is number => x !== null))];
   const known = new Set(ids.length ? (await db.select({ id: users.id }).from(users).where(inArray(users.id, ids))).map((u) => u.id) : []);
+  // first win of the day (multiplier / time zone) and rank rewards: the ACTIVE balance version (built-in on an unseeded database)
+  const progression = parsed.data.rewards?.length ? await getActive(db).then((v) => v.json.progression, () => createDefaultConfig().progression) : createDefaultConfig().progression;
 
-  const id = await db.transaction(async (tx) => {
+  // the economy lock: round rewards never interleave with a purchase of the same account
+  const out = await withEconomyLock(() => db.transaction(async (tx) => {
+    // checked again under the lock: two simultaneous posts of one round store (and pay) it once
+    const [again] = await tx.select({ id: matches.id }).from(matches).where(eq(matches.key, key)).limit(1);
+    if (again) return { id: again.id, duplicate: true };
     const [m] = await tx
       .insert(matches)
       .values({
@@ -32,7 +39,8 @@ export async function recordMatch(db: Db, input: unknown): Promise<Result<{ id: 
         mapId: r.settings.mapId,
         mode: r.settings.mode,
         seed: r.seed,
-        botDifficulty: r.settings.botDifficulty,
+        // stage 15a: bots play by their rank; the column keeps the old difficulty of earlier matches
+        botDifficulty: '',
         settings: r.settings,
         durationMs: r.durationMs,
         winner: r.winner,
@@ -40,7 +48,11 @@ export async function recordMatch(db: Db, input: unknown): Promise<Result<{ id: 
         score1: r.score[1],
         balanceVersion: r.balanceVersion,
         configHash: r.configVersion,
+        mapVersion: r.mapVersion,
         endedAt: new Date(endedAt),
+        drops: r.drops ?? null,
+        ctf: r.ctf ?? null,
+        cp: r.cp ?? null,
       })
       .returning({ id: matches.id });
     const matchId = m!.id;
@@ -64,14 +76,25 @@ export async function recordMatch(db: Db, input: unknown): Promise<Result<{ id: 
         shots: p.shots,
         hits: p.hits,
         score: p.score === undefined ? null : Math.round(p.score),
+        longestStreak: p.longestStreak ?? null,
         playedMs: row.playedMs,
+        boxes: p.boxes,
+        boxCrystals: p.boxCrystals,
+        buffs: Object.keys(p.buffs).length ? p.buffs : null,
+        steals: p.steals ?? 0,
+        captures: p.captures ?? 0,
+        returns: p.returns ?? 0,
+        pointCaptures: p.pointCaptures ?? 0,
+        pointNeutralizes: p.pointNeutralizes ?? 0,
         loadouts: row.segments.map((s) => ({ ...s, damage: Math.round(s.damage), healing: Math.round(s.healing) })),
       };
     });
     if (rows.length) await tx.insert(matchPlayers).values(rows);
-    return matchId;
-  });
-  return { ok: true, value: { id, duplicate: false } };
+    // progression: credited with the match row, so a retried post (same key) never pays twice
+    await creditRewards(tx, matchId, key, parsed.data.rewards ?? [], new Date(), { result: r, endedAt, progression }, progression);
+    return { id: matchId, duplicate: false };
+  }));
+  return { ok: true, value: out };
 }
 
 export interface MatchFilter {
@@ -192,4 +215,22 @@ export async function loadRows(db: Db, f: RowFilter = {}): Promise<PlayerMatchRo
     score: p.score,
     segments: p.loadouts,
   }));
+}
+
+/** Matches with supply drops (stage 12b) in the shape summarizeDrops expects. */
+export async function loadDropRows(db: Db, since?: Date): Promise<DropMatchRow[]> {
+  const c: SQL[] = [sql`${matches.drops} is not null`];
+  if (since) c.push(gte(matches.endedAt, since));
+  const rows = await db
+    .select({
+      durationMs: matches.durationMs,
+      drops: matches.drops,
+      accountMs: sql<number>`coalesce(sum(case when ${matchPlayers.accountId} is not null and ${matchPlayers.bot} = 0 then ${matchPlayers.playedMs} else 0 end), 0)`,
+      boxCrystals: sql<number>`coalesce(sum(${matchPlayers.boxCrystals}), 0)`,
+    })
+    .from(matches)
+    .leftJoin(matchPlayers, eq(matchPlayers.matchId, matches.id))
+    .where(and(...c))
+    .groupBy(matches.id);
+  return rows.map((r) => ({ durationMs: r.durationMs, drops: r.drops ?? {}, accountMs: Number(r.accountMs), boxCrystals: Number(r.boxCrystals) }));
 }

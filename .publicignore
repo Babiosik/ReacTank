@@ -8,3 +8,6 @@ notes/
 
 # Deploy runs only from the private repo: deploy workflows stay out of the public one.
 .github/workflows/deploy*.yml
+
+# Raw Stable Diffusion outputs (stage 11), big and regenerable.
+assets-src/textures/raw/

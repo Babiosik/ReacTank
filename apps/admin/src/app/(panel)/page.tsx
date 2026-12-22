@@ -115,7 +115,7 @@ export default async function OverviewPage() {
                     </TableCell>
                     <TableCell>{limits(b)}</TableCell>
                     <TableCell>
-                      {b.settings.botDifficulty} · {b.bots}/{b.bots + b.players.length}
+                      bots ~rank {b.settings.creatorRank ?? 1}{b.settings.botSkillRank ? ` (skill ${b.settings.botSkillRank})` : ''} · {b.bots}/{b.bots + b.players.length}
                     </TableCell>
                     <TableCell className="text-right font-semibold tabular-nums">
                       {b.score[0]} : {b.score[1]}

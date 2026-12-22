@@ -1,6 +1,6 @@
 'use client';
 
-import { FIRE_KINDS, SOUND_IDS } from '@tanks/shared';
+import { FIRE_KINDS, PAINT_PATTERNS, SOUND_IDS } from '@tanks/shared';
 import { useEffect, useId, useState } from 'react';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -56,7 +56,7 @@ function NumberBox({ id, value, kind, optional, step, invalid, onCommit }: {
   );
 }
 
-/** One labeled config field (number / angle / bool / text / color / fire mode / sound). */
+/** One labeled config field (number / angle / bool / text / color / fire mode / sound / paint pattern). */
 export function FieldInput<T>({ def, value, onChange, error, baseline }: Props<T>) {
   const id = useId();
   const changed = baseline !== undefined || value !== undefined ? JSON.stringify(baseline) !== JSON.stringify(value) : false;
@@ -83,8 +83,9 @@ export function FieldInput<T>({ def, value, onChange, error, baseline }: Props<T
       break;
     }
     case 'fire':
-    case 'sound': {
-      const options: readonly string[] = def.kind === 'fire' ? FIRE_KINDS : SOUND_IDS;
+    case 'sound':
+    case 'pattern': {
+      const options: readonly string[] = def.kind === 'fire' ? FIRE_KINDS : def.kind === 'pattern' ? PAINT_PATTERNS : SOUND_IDS;
       control = (
         <select
           id={id}

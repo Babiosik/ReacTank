@@ -49,10 +49,10 @@ describe('config versions', () => {
     expect((await saveDraft(db, createDefaultConfig())).ok).toBe(true);
     expect(await publishDraft(db, 'no-op')).toEqual({ ok: false, error: 'The draft equals the active version' });
 
-    const a = await saveDraft(db, tweaked((c) => (c.hulls.light!.maxHp = 150)));
-    const b = await saveDraft(db, tweaked((c) => (c.hulls.light!.maxHp = 160)));
+    const a = await saveDraft(db, tweaked((c) => (c.hulls.vovkulaka!.maxHp = 150)));
+    const b = await saveDraft(db, tweaked((c) => (c.hulls.vovkulaka!.maxHp = 160)));
     expect(a.ok && b.ok && a.value.id === b.value.id).toBe(true); // same draft row, replaced
-    expect((await getDraft(db))!.json.hulls.light!.maxHp).toBe(160);
+    expect((await getDraft(db))!.json.hulls.vovkulaka!.maxHp).toBe(160);
     expect(await publishDraft(db, '   ')).toEqual({ ok: false, error: 'A comment is required to publish' });
 
     await discardDraft(db);

@@ -1,5 +1,5 @@
 import { CLIMB_HEIGHT } from '../constants';
-import { cellSurfaceAt, isWallCell, type GridMap } from '../map';
+import { cellSurfaceAt, isVoidCell, isWallCell, type GridMap } from '../map';
 
 export interface RayHit {
   /** Horizontal distance to the hit. */
@@ -169,8 +169,10 @@ export function raycastTerrain(
  * 2D march for a terrain-hugging shell: walks the grid along (dx, dy) and
  * stops at the first vertical face it would run into: a wall, or a cell edge
  * where the ground steps UP by more than CLIMB_HEIGHT (a cliff seen from
- * below). Ramps are climbed and ledges dropped off. Fills `out` (dist, x, y,
- * axis normal nx/ny) and returns true on a hit within `maxDist`.
+ * below). Ramps are climbed and ledges dropped off. Holes / the void are
+ * flown over at the height of the ground before them (`over` = the ground
+ * the shell flies above right now). Fills `out` (dist, x, y, axis normal
+ * nx/ny) and returns true on a hit within `maxDist`.
  */
 export function raycastHug(
   map: GridMap,
@@ -180,6 +182,7 @@ export function raycastHug(
   dy: number,
   maxDist: number,
   out: RayHit,
+  over = 0,
 ): boolean {
   const cs = map.cellSize;
   let cx = Math.floor(ox / cs);
@@ -201,6 +204,7 @@ export function raycastHug(
   const tDeltaY = dy !== 0 ? Math.abs(cs / dy) : Infinity;
   let tMaxX = dx > 0 ? ((cx + 1) * cs - ox) / dx : dx < 0 ? (cx * cs - ox) / dx : Infinity;
   let tMaxY = dy > 0 ? ((cy + 1) * cs - oy) / dy : dy < 0 ? (cy * cs - oy) / dy : Infinity;
+  let overVoid = isVoidCell(map, cx, cy);
   for (;;) {
     let t: number;
     let nx = 0;
@@ -221,7 +225,15 @@ export function raycastHug(
     if (t > maxDist) return false;
     const x = ox + dx * t;
     const y = oy + dy * t;
-    if (isWallCell(map, cx, cy) || cellSurfaceAt(map, cx, cy, x, y) - cellSurfaceAt(map, pcx, pcy, x, y) > CLIMB_HEIGHT) {
+    if (isWallCell(map, cx, cy)) return hugHit(out, t, x, y, nx, ny);
+    if (isVoidCell(map, cx, cy)) {
+      if (!overVoid) over = cellSurfaceAt(map, pcx, pcy, x, y);
+      overVoid = true;
+      continue;
+    }
+    const before = overVoid ? over : cellSurfaceAt(map, pcx, pcy, x, y);
+    overVoid = false;
+    if (cellSurfaceAt(map, cx, cy, x, y) - before > CLIMB_HEIGHT) {
       out.dist = t;
       out.x = x;
       out.y = y;
@@ -233,6 +245,15 @@ export function raycastHug(
 }
 
 /** True if nothing in the terrain blocks the straight segment a -> b. */
+function hugHit(out: RayHit, t: number, x: number, y: number, nx: number, ny: number): true {
+  out.dist = t;
+  out.x = x;
+  out.y = y;
+  out.nx = nx;
+  out.ny = ny;
+  return true;
+}
+
 export function terrainLineClear(
   map: GridMap,
   ax: number,

@@ -3,7 +3,7 @@ import { WebSocketTransport } from '@colyseus/ws-transport';
 import { DEFAULT_PORT, LOBBY_ROOM, ROOM_NAME } from '@tanks/shared';
 import { MatchReporter } from './accounts';
 import { BattleRoom } from './BattleRoom';
-import { type AdminLink, ConfigStore, fetchActiveConfig } from './config';
+import { type AdminLink, ConfigStore, fetchActiveConfig, reloadMaps } from './config';
 import { createApiRouter } from './http';
 
 /** While the admin panel is unreachable at start-up, ask again this often. */
@@ -54,6 +54,7 @@ async function pullInitialConfig(store: ConfigStore, admin: AdminLink): Promise<
     if (r.ok) {
       if (store.active.version === 0) store.set(r.active);
       console.log(`[config] balance v${r.active.version} from ${admin.url}`);
+      await reloadMaps(admin, store.active.config.hulls);
       return;
     }
     if (attempt === 0) console.warn(`[config] ${r.error}; running on the built-in balance, retrying every ${ADMIN_RETRY_MS / 1000}s`);

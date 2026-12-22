@@ -1,8 +1,12 @@
 import {
   chargeRate,
+  cpSound,
+  ctfSound,
+  dropTypeOf,
   engineGain,
   engineRate,
   EventType,
+  hasStreakCallout,
   isContinuous,
   SFX,
   type TankState,
@@ -35,6 +39,8 @@ export class BattleAudio {
 
   handleEvents(world: World, playerId: number): void {
     const a = this.audio;
+    let myTeam = -1;
+    for (const t of world.tanks) if (t.id === playerId) myTeam = t.team;
     for (let i = 0; i < world.eventCount; i++) {
       const e = world.events[i]!;
       const weapon = world.config.weapons[e.weaponId];
@@ -57,11 +63,39 @@ export class BattleAudio {
           break;
         case EventType.Kill:
           a.play(SFX.destroyed, e.x, e.y);
-          if (e.sourceId === playerId && e.tankId !== playerId) a.playUi(SFX.killConfirm);
+          if (e.sourceId === playerId && e.tankId !== playerId) a.playUi(hasStreakCallout(world.config.streaks, e.value) ? SFX.streak : SFX.killConfirm);
           break;
         case EventType.Respawn:
           a.play(SFX.respawn, e.x, e.y, e.tankId === playerId ? 1.5 : 1);
           break;
+        case EventType.DropAnnounce:
+          a.playUi(SFX.dropAnnounce);
+          break;
+        case EventType.DropLand:
+          a.play(SFX.dropLand, e.x, e.y);
+          break;
+        case EventType.FlagTake:
+        case EventType.FlagDrop:
+        case EventType.FlagReturn:
+        case EventType.FlagCapture: {
+          const id = ctfSound(e, myTeam);
+          if (id) a.playUi(id);
+          break;
+        }
+        case EventType.PointNeutralize:
+        case EventType.PointCapture: {
+          const id = cpSound(e, myTeam);
+          if (id) a.playUi(id);
+          break;
+        }
+        case EventType.DropPickup: {
+          // what the box held picks the sound (data): buff, medkit, or crystals
+          const c = dropTypeOf(world.config, e)?.content;
+          const id = c?.buff ? SFX.buffPickup : c?.heal ? SFX.heal : SFX.dropPickup;
+          if (e.tankId === playerId) a.playUi(id);
+          else a.play(id, e.x, e.y);
+          break;
+        }
       }
     }
   }
@@ -102,7 +136,7 @@ export class BattleAudio {
     }
     for (let i = 0; i < n; i++) {
       const t = this.near[i]!;
-      const hull = cfg.hulls[t.hullId];
+      const hull = world.res.hulls[t.hullId]?.[t.hullLevel];
       a.loop(t.id * 4 + ENGINE, SFX.engine, t.x, t.y, engineGain(t.speed, hull?.maxSpeed ?? 10), engineRate(t.speed, hull?.maxSpeed ?? 10));
     }
 
@@ -113,9 +147,9 @@ export class BattleAudio {
 
   private tankLoops(world: World, t: TankState, x: number, y: number, own: boolean): void {
     const a = this.audio;
-    const w = world.config.weapons[t.weaponId];
+    const w = world.res.weapons[t.weaponId]?.[t.weaponLevel];
     if (own) {
-      const hull = world.config.hulls[t.hullId];
+      const hull = world.res.hulls[t.hullId]?.[t.hullLevel];
       const max = hull?.maxSpeed ?? 10;
       a.loop(t.id * 4 + ENGINE, SFX.engine, null, 0, engineGain(t.speed, max), engineRate(t.speed, max));
     }
@@ -125,6 +159,16 @@ export class BattleAudio {
     if (t.chargeMs > 0 && w.chargeSound && w.chargeMs) {
       a.loop(t.id * 4 + CHARGE, w.chargeSound, px, y, 1, chargeRate(1 - t.chargeMs / w.chargeMs));
     }
+  }
+
+  /** An own buff ran out (BattleSession watches the slots, hud/buffs endedBuffs). */
+  buffEnd(): void {
+    this.audio.playUi(SFX.buffEnd);
+  }
+
+  /** A team quick chat phrase arrived. */
+  quickChat(): void {
+    this.audio.playUi(SFX.quickChat);
   }
 
   /** Round end jingle: winner 0 / 1, or -1 for a draw. */

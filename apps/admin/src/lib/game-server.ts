@@ -32,3 +32,8 @@ export function fetchServerStatus(): Promise<Reply<ServerStatus>> {
 export function notifyReload(): Promise<Reply<{ version: number; battles: number }>> {
   return call('/api/reload', { method: 'POST' });
 }
+
+/** A map was published / rolled back / archived: the server pulls the maps (balance untouched). */
+export function notifyMapsReload(): Promise<Reply<{ maps: { id: string; version: number }[]; errors: string[] }>> {
+  return call('/api/reload?scope=maps', { method: 'POST' });
+}

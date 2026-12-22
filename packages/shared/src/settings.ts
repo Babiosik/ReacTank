@@ -25,6 +25,8 @@ export const AudioSettingsSchema = z.object({
   engine: vol(0.7),
   ui: vol(0.8),
   muted: bool(false),
+  /** Sound of team quick chat phrases (the bubble and the feed row stay). */
+  quickChatSound: bool(true),
 });
 
 export const InterfaceSettingsSchema = z.object({

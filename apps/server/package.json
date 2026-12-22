@@ -8,7 +8,10 @@
     "start": "tsx src/index.ts",
     "build": "node scripts/build.mjs",
     "netsim": "tsx scripts/netsim.ts",
+    "bench:bots": "tsx scripts/bench-bots.ts",
+    "perf:bots": "tsx scripts/perf-bots.ts",
     "test": "vitest run",
+    "test:changed": "vitest run --changed --passWithNoTests",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {

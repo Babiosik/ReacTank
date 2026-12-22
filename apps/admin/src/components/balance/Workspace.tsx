@@ -10,18 +10,25 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
 import { AnalyticsPanel } from './AnalyticsPanel';
 import { ChangesPanel } from './ChangesPanel';
-import { BotsPanel, GeneralPanel, HullsPanel, WeaponsPanel } from './EntityPanels';
+import { EconomyPanel } from './EconomyPanel';
+import { BotsPanel, type BotsExtra } from './BotsPanel';
+import { GeneralPanel, HullsPanel, WeaponsPanel } from './EntityPanels';
+import { PaintsPanel } from './PaintsPanel';
+import { SimulatorPanel } from './SimulatorPanel';
 import { HistoryPanel, type VersionInfo } from './HistoryPanel';
 import { useEditor } from './useEditor';
 
-export type Section = 'turrets' | 'hulls' | 'rules' | 'analytics' | 'bots';
+export type Section = 'turrets' | 'hulls' | 'paints' | 'rules' | 'economy' | 'simulator' | 'analytics' | 'bots';
 
 const LABELS: Record<Section | 'changes' | 'history', string> = {
   turrets: 'Turrets',
   hulls: 'Hulls',
+  paints: 'Paints',
   rules: 'Rules',
+  economy: 'Economy',
+  simulator: 'Simulator',
   analytics: 'Analytics',
-  bots: 'Bot profiles',
+  bots: 'Bot skill',
   changes: 'Changes & publish',
   history: 'History',
 };
@@ -31,6 +38,8 @@ export interface WorkspaceProps {
   active: { id: number; config: GameConfig };
   draft: GameConfig | null;
   history: VersionInfo[];
+  /** Bots section: published maps for the benchmark, game URL for the dev test drive. */
+  bots?: BotsExtra;
 }
 
 /**
@@ -39,7 +48,7 @@ export interface WorkspaceProps {
  * schema. Save keeps it as the single draft; publish makes it active and
  * the game server applies it on its next tick.
  */
-export function Workspace({ sections, active, draft, history }: WorkspaceProps) {
+export function Workspace({ sections, active, draft, history, bots }: WorkspaceProps) {
   const ed = useEditor(active.config, draft ?? active.config);
   const [hasDraft, setHasDraft] = useState(draft !== null);
   const [notice, setNotice] = useState<ActionState | null>(null);
@@ -149,9 +158,24 @@ export function Workspace({ sections, active, draft, history }: WorkspaceProps) 
             <HullsPanel ed={ed} active={active.config} />
           </TabsContent>
         )}
+        {sections.includes('paints') && (
+          <TabsContent value="paints">
+            <PaintsPanel ed={ed} active={active.config} />
+          </TabsContent>
+        )}
         {sections.includes('rules') && (
           <TabsContent value="rules">
             <GeneralPanel ed={ed} active={active.config} />
+          </TabsContent>
+        )}
+        {sections.includes('economy') && (
+          <TabsContent value="economy">
+            <EconomyPanel ed={ed} active={active.config} />
+          </TabsContent>
+        )}
+        {sections.includes('simulator') && (
+          <TabsContent value="simulator">
+            <SimulatorPanel config={ed.config} active={active.config} />
           </TabsContent>
         )}
         {sections.includes('analytics') && (
@@ -161,7 +185,7 @@ export function Workspace({ sections, active, draft, history }: WorkspaceProps) 
         )}
         {sections.includes('bots') && (
           <TabsContent value="bots">
-            <BotsPanel ed={ed} active={active.config} />
+            <BotsPanel ed={ed} active={active.config} extra={bots} />
           </TabsContent>
         )}
         <TabsContent value="changes">

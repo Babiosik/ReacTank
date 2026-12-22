@@ -1,19 +1,24 @@
 import * as THREE from 'three';
 import {
+  buffGlow,
+  dropTypeOf,
   EventType,
-  groundHeight,
   lerp,
   lerpAngle,
   lighten,
   mixHex,
   smokeRate,
   statusColors,
-  TEAM_DUMMY,
   type GameConfig,
   type StatusColors,
   type TankState,
   type World,
+  tankWeapon,
+  type PaintConfig,
+  type ScoreRow,
 } from '@tanks/shared';
+import { DropsView } from './DropsView';
+import { FlagsView } from './FlagsView';
 import type { Effects } from './Effects';
 import type { MaterialFactory } from './MaterialFactory';
 import {
@@ -23,7 +28,10 @@ import {
   buildHullGeometry,
   buildTurretGeometry,
   buildWallGeometry,
-  PALETTES,
+  paletteKey,
+  tankPalette,
+  teamSide,
+  turretX,
   turretY,
   type TankPalette,
 } from './models';
@@ -31,6 +39,10 @@ import {
 interface TankView {
   hullId: string;
   weaponId: string;
+  /** Paint the meshes were built / tinted with (config object: a hot reload rebuilds). */
+  paint: PaintConfig | null;
+  /** Modification level the turret geometry was built for (stripes). */
+  weaponLevel: number;
   group: THREE.Group;
   hull: THREE.Mesh;
   turretPivot: THREE.Group;
@@ -42,6 +54,11 @@ interface TankView {
   /** Smoothed 0..1 visual status levels. */
   frost: number;
   heat: number;
+  /** Smoothed 0..1 buff glow level and its last color (kept while it fades out). */
+  buff: number;
+  buffR: number;
+  buffG: number;
+  buffB: number;
   /** Smoothed terrain tilt (radians). */
   pitch: number;
   roll: number;
@@ -56,6 +73,8 @@ interface TankView {
   tvz: number;
   spin: number;
   turretBaseY: number;
+  /** Turret mount along the hull (HullConfig.turretMountX). */
+  turretBaseX: number;
 }
 
 /** Material tint for frozen (bluish) and scorched (darkened, glowing) tanks. */
@@ -83,6 +102,7 @@ const WRECK_SINK_SEC = 1;
 const SMOKE_COLOR = 0x5a5856;
 const WRECK_SMOKE_COLOR = 0x2c2a28;
 const RESPAWN_COLOR = 0x9fe8ff;
+const PROTECT_BLINK_HZ = 8;
 /** Dust kicked up by a shot hitting a wall. */
 const DUST_COLOR = 0x8f8676;
 
@@ -96,6 +116,8 @@ export class WorldView {
   private readonly geoCache = new Map<string, THREE.BufferGeometry>();
   private readonly blobCache = new Map<number, THREE.BufferGeometry>();
   private readonly projectiles: THREE.InstancedMesh;
+  private readonly drops: DropsView;
+  private readonly flags: FlagsView;
   private readonly m = new THREE.Matrix4();
   private readonly c = new THREE.Color();
   private readonly v = new THREE.Vector3();
@@ -108,9 +130,10 @@ export class WorldView {
    * server's Pierce event only adds the tracer.
    */
   localMuzzleOf = -1;
-  private readonly playerTeam: number;
   private readonly status: StatusColors = { burn: 0, slow: 0 };
   private statusConfig: GameConfig | null = null;
+  /** Seconds of drawn time (blink phase). */
+  private clock = 0;
 
   constructor(
     world: World,
@@ -118,7 +141,6 @@ export class WorldView {
     private readonly effects: Effects,
     private readonly playerId: number,
   ) {
-    this.playerTeam = world.tanks.find((t) => t.id === playerId)?.team ?? 0;
     const ground = new THREE.Mesh(buildGroundGeometry(world.map));
     factory.bind(ground, 'solid', { receiveShadow: true });
     const walls = new THREE.Mesh(buildWallGeometry(world.map));
@@ -136,12 +158,33 @@ export class WorldView {
     this.projectiles.count = 0;
     factory.bind(this.projectiles, 'fx');
     this.root.add(this.projectiles, effects.mesh, effects.lines);
+    this.drops = new DropsView(factory);
+    this.root.add(this.drops.root);
+    this.flags = new FlagsView(factory, this);
+    this.root.add(this.flags.root);
   }
 
-  private paletteFor(t: TankState): { key: string; pal: TankPalette } {
-    if (t.team === TEAM_DUMMY) return { key: 'dummy', pal: PALETTES.dummy };
-    if (t.id === this.playerId) return { key: 'player', pal: PALETTES.player };
-    return t.team === this.playerTeam ? { key: 'ally', pal: PALETTES.ally } : { key: 'enemy', pal: PALETTES.enemy };
+  /** Supply drop glow (light pillars, bright boxes): off on low. */
+  setDropGlow(on: boolean): void {
+    this.drops.glow = on;
+  }
+
+  private paletteFor(t: TankState, paint: PaintConfig | null): { key: string; pal: TankPalette } {
+    const pal = tankPalette(paint, teamSide(t.team));
+    return { key: paletteKey(pal), pal };
+  }
+
+  /** Paint by tank id, from the scoreboard rows (they carry it; snapshots don't). */
+  private readonly paintIds: string[] = [];
+
+  /** Called with every roster refresh; a changed paint is applied on the next frame. */
+  setPaints(rows: readonly ScoreRow[]): void {
+    for (const r of rows) this.paintIds[r.tankId] = r.paintId;
+  }
+
+  private paintOf(world: World, t: TankState): PaintConfig | null {
+    const id = this.paintIds[t.id];
+    return (id && world.config.paints[id]) || null;
   }
 
   private cached(key: string, build: () => THREE.BufferGeometry): THREE.BufferGeometry {
@@ -161,14 +204,14 @@ export class WorldView {
     blob.renderOrder = -1;
     blob.visible = this.blobsVisible;
     const opts = { castShadow: true, receiveShadow: true, unique: true };
-    const hull = this.factory.bind(new THREE.Mesh(), 'solid', opts);
-    const turret = this.factory.bind(new THREE.Mesh(), 'solid', opts);
+    const hull = this.factory.bind(new THREE.Mesh(), 'tank', opts);
+    const turret = this.factory.bind(new THREE.Mesh(), 'tank', opts);
     turretPivot.add(turret);
     group.add(blob, hull, turretPivot);
     this.root.add(group);
     const v: TankView = {
-      hullId: '', weaponId: '', group, hull, turretPivot, turret, blob, barrelY: BARREL_Y, hitFlash: 0, recoil: 0,
-      frost: 0, heat: 0, pitch: 0, roll: 0, wasAlive: t.alive, wreck: 0, wreckMax: 1, tvx: 0, tvy: 0, tvz: 0, spin: 0, turretBaseY: 0,
+      hullId: '', weaponId: '', paint: null, weaponLevel: 0, group, hull, turretPivot, turret, blob, barrelY: BARREL_Y, hitFlash: 0, recoil: 0,
+      frost: 0, heat: 0, buff: 0, buffR: 0, buffG: 0, buffB: 0, pitch: 0, roll: 0, wasAlive: t.alive, wreck: 0, wreckMax: 1, tvx: 0, tvy: 0, tvz: 0, spin: 0, turretBaseY: 0, turretBaseX: 0,
     };
     this.tanks.set(t.id, v);
     this.applyLoadout(world, t, v);
@@ -176,12 +219,21 @@ export class WorldView {
 
   /** (Re)builds the meshes when hull or turret changed (garage). Geometry is cached. */
   private applyLoadout(world: World, t: TankState, v: TankView): void {
-    const { key, pal } = this.paletteFor(t);
+    const paint = this.paintOf(world, t);
+    if (v.paint !== paint) {
+      // new paint: rebuild both meshes (vertex colors) and retint the pattern uniforms
+      v.paint = paint;
+      v.hullId = v.weaponId = '';
+      this.factory.setPaint(v.hull, paint);
+      this.factory.setPaint(v.turret, paint);
+    }
+    const { key, pal } = this.paletteFor(t, paint);
     if (v.hullId !== t.hullId) {
       v.hullId = t.hullId;
       const hull = world.config.hulls[t.hullId]!;
       v.hull.geometry = this.cached(`hull:${key}:${t.hullId}`, () => buildHullGeometry(pal, t.hullId, hull));
       v.turretPivot.position.y = v.turretBaseY = turretY(hull);
+      v.turretPivot.position.x = v.turretBaseX = turretX(hull);
       v.barrelY = v.turretPivot.position.y + 0.25;
       let blob = this.blobCache.get(t.radius);
       if (!blob) {
@@ -190,10 +242,11 @@ export class WorldView {
       }
       v.blob.geometry = blob;
     }
-    if (v.weaponId !== t.weaponId) {
+    if (v.weaponId !== t.weaponId || v.weaponLevel !== t.weaponLevel) {
       v.weaponId = t.weaponId;
+      v.weaponLevel = t.weaponLevel;
       const w = world.config.weapons[t.weaponId]!;
-      v.turret.geometry = this.cached(`turret:${key}:${t.weaponId}`, () => buildTurretGeometry(pal, t.weaponId, w.muzzleLength));
+      v.turret.geometry = this.cached(`turret:${key}:${t.weaponId}@${t.weaponLevel}`, () => buildTurretGeometry(pal, t.weaponId, w.muzzleLength, t.weaponLevel));
     }
   }
 
@@ -212,6 +265,7 @@ export class WorldView {
     this.blobCache.forEach((g) => geos.add(g));
     geos.forEach((g) => g.dispose());
     this.projectiles.dispose();
+    this.drops.disposeInstances();
     this.tanks.clear();
   }
 
@@ -280,6 +334,18 @@ export class WorldView {
           fx.flash(e.x, e.z + 2.5, e.y, 0xff7a20, 25, 400);
           break;
         }
+        case EventType.DropLand: {
+          // dust where the box touched down
+          fx.spray(e.x, e.z + 0.1, e.y, 0, 0, Math.PI * 2, 1.5, 300, 1 / 30, DUST_COLOR, 0.6, 0.18, 2, 1);
+          break;
+        }
+        case EventType.DropPickup: {
+          const t = dropTypeOf(world.config, e);
+          const c = t?.color ?? 0xffffff;
+          fx.burst(e.x, e.z + 0.6, e.y, t?.glow ? 36 : 14, t?.glow ? 8 : 5, lighten(c, 0.5), 0.5, 0.14);
+          fx.glow(e.x, e.z + 0.6, e.y, c, t?.glow ? 1.4 : 0.7, 0.3, 2);
+          break;
+        }
         case EventType.Respawn: {
           const v = this.tanks.get(e.tankId);
           if (v) v.wreck = 0;
@@ -312,6 +378,9 @@ export class WorldView {
   /** Interpolated scene update; `alpha` in [0,1) between the last two ticks. */
   sync(world: World, alpha: number, dt: number): void {
     const fx = this.effects;
+    this.clock += dt;
+    // Spawn protection: hull + turret blink (~8 Hz), no extra materials or draw calls.
+    const blinkOn = (this.clock * PROTECT_BLINK_HZ) % 1 < 0.6;
     fx.beginLines();
     if (world.config !== this.statusConfig) {
       this.statusConfig = world.config;
@@ -322,7 +391,10 @@ export class WorldView {
       const v = this.tanks.get(t.id);
       if (!v) continue;
       if (!t.alive) {
-        if (v.wasAlive) this.startWreck(v);
+        if (v.wasAlive) {
+          v.hull.visible = v.turretPivot.visible = true;
+          this.startWreck(v);
+        }
         v.wasAlive = false;
         v.group.visible = v.wreck > 0;
         if (v.wreck > 0) this.updateWreck(v, dt);
@@ -331,7 +403,10 @@ export class WorldView {
       if (!v.wasAlive) this.endWreck(v);
       v.wasAlive = true;
       v.group.visible = true;
-      if (v.hullId !== t.hullId || v.weaponId !== t.weaponId) this.applyLoadout(world, t, v);
+      const shown = t.protectMs <= 0 || blinkOn;
+      v.hull.visible = shown;
+      v.turretPivot.visible = shown;
+      if (v.hullId !== t.hullId || v.weaponId !== t.weaponId || v.paint !== this.paintOf(world, t)) this.applyLoadout(world, t, v);
 
       const x = lerp(t.prevX, t.x, alpha);
       const z = lerp(t.prevY, t.y, alpha);
@@ -340,28 +415,30 @@ export class WorldView {
       const turretA = lerpAngle(t.prevTurretAngle, t.turretAngle, alpha);
       v.group.position.set(x, ty, z);
       v.group.rotation.y = -hullA;
-      this.updateTilt(world, t, v, x, z, hullA, dt);
+      // Hull pitch / roll (terrain tilt + suspension sway) come from the sim; only interpolated here.
+      v.pitch = lerp(t.prevPitch, t.tiltPitch + t.swayPitch, alpha);
+      v.roll = lerp(t.prevRoll, t.tiltRoll + t.swayRoll, alpha);
+      v.group.rotation.z = v.pitch;
+      v.group.rotation.x = v.roll;
       v.turretPivot.rotation.y = -turretA;
 
       v.recoil = Math.max(0, v.recoil - dt * 5);
       const kick = Math.min(1, v.recoil) * v.recoil;
       v.turret.position.x = -0.35 * kick;
-      // hull rocks back a little on the shot (visual only)
-      v.group.rotation.z = v.pitch + 0.035 * kick;
       v.hitFlash = Math.max(0, v.hitFlash - dt * 6);
       const s = 1 + 0.06 * v.hitFlash;
       v.group.scale.set(s, 1 + 0.03 * v.hitFlash, s);
 
-      const w = world.config.weapons[t.weaponId]!;
+      const w = tankWeapon(world, t);
       const charge = t.chargeMs > 0 && w.chargeMs ? 1 - t.chargeMs / w.chargeMs : 0;
-      this.updateTint(t, v, dt, charge, w.color);
+      this.updateTint(world, t, v, dt, charge, w.color);
       const smoke = smokeRate(t.hp / t.maxHp);
       if (smoke > 0) fx.spray(x, ty + 1.1, z, 0, 0, Math.PI * 2, 0.6, smoke, dt, SMOKE_COLOR, 1.1, 0.13, 2.5, 2.2);
       const aim = hullA + turretA;
       const dx = Math.cos(aim);
       const dz = Math.sin(aim);
-      const mx = x + dx * w.muzzleLength;
-      const mz = z + dz * w.muzzleLength;
+      const mx = x + Math.cos(hullA) * v.turretBaseX + dx * w.muzzleLength;
+      const mz = z + Math.sin(hullA) * v.turretBaseX + dz * w.muzzleLength;
       const by = v.barrelY + ty;
 
       if (t.firing && w.fire === 'cone') {
@@ -449,6 +526,8 @@ export class WorldView {
       n++;
     }
     this.projectiles.count = n;
+    this.drops.sync(world, dt);
+    this.flags.sync(world, dt, world.config.ctf.pickupRadius);
     if (n > 0) {
       this.projectiles.instanceMatrix.needsUpdate = true;
       if (this.projectiles.instanceColor) this.projectiles.instanceColor.needsUpdate = true;
@@ -460,7 +539,9 @@ export class WorldView {
    * dull ember glow that fades with the afterburn. Smoothed so it builds up
    * under the stream and wears off gradually.
    */
-  private updateTint(t: TankState, v: TankView, dt: number, charge: number, chargeColor: number): void {
+  private readonly glowRgb = { r: 0, g: 0, b: 0 };
+
+  private updateTint(world: World, t: TankState, v: TankView, dt: number, charge: number, chargeColor: number): void {
     const frostTarget = t.slowMs > 0 ? 1 : 0;
     const heatTarget = Math.min(1, t.burnDps / 15);
     v.frost += (frostTarget - v.frost) * Math.min(1, dt * (frostTarget > v.frost ? 5 : 1.5));
@@ -475,9 +556,25 @@ export class WorldView {
     const g = (1 - 0.15 * f) * (1 - 0.89 * h);
     const b = (1 + 0.35 * f) * (1 - 0.9 * h);
     const flicker = 0.75 + 0.25 * Math.sin(performance.now() * 0.013 + t.id * 1.7);
-    const er = 0.02 * f + 0.08 * h * flicker;
-    const eg = 0.08 * f + 0.015 * h * flicker;
-    const eb = 0.22 * f;
+    let er = 0.02 * f + 0.08 * h * flicker;
+    let eg = 0.08 * f + 0.015 * h * flicker;
+    let eb = 0.22 * f;
+    // buffs (stage 12c): a soft pulsing glow in the buff color, seen by everyone
+    const buffs = buffGlow(world.config, t, this.glowRgb);
+    if (buffs > 0) {
+      v.buffR = this.glowRgb.r;
+      v.buffG = this.glowRgb.g;
+      v.buffB = this.glowRgb.b;
+    }
+    const buffTarget = buffs > 0 ? 1 : 0;
+    v.buff += (buffTarget - v.buff) * Math.min(1, dt * (buffTarget > v.buff ? 6 : 3));
+    if (v.buff < 0.002) v.buff = 0;
+    if (v.buff > 0) {
+      const kb = v.buff * (0.22 + 0.13 * Math.sin(performance.now() * 0.006 + t.id * 2.3));
+      er += v.buffR * kb;
+      eg += v.buffG * kb;
+      eb += v.buffB * kb;
+    }
     tint(v.hull, r, g, b, er, eg, eb);
     tint(v.turret, r, g, b, er, eg, eb);
     if (charge > 0) {
@@ -496,7 +593,7 @@ export class WorldView {
     v.tvx = (Math.random() - 0.5) * 3;
     v.tvz = (Math.random() - 0.5) * 3;
     v.spin = (Math.random() - 0.5) * 12;
-    v.recoil = v.hitFlash = v.frost = v.heat = 0;
+    v.recoil = v.hitFlash = v.frost = v.heat = v.buff = 0;
     v.turret.position.x = 0;
     v.group.scale.set(1, 1, 1);
   }
@@ -535,37 +632,10 @@ export class WorldView {
   private endWreck(v: TankView): void {
     v.wreck = 0;
     v.tvx = v.tvy = v.tvz = v.spin = 0;
-    v.turretPivot.position.set(0, v.turretBaseY, 0);
+    v.turretPivot.position.set(v.turretBaseX, v.turretBaseY, 0);
     v.turretPivot.rotation.x = v.turretPivot.rotation.z = 0;
   }
 
-  /**
-   * Tilts the hull to the slope under it (ramps) from 4 ground samples at the
-   * box edges; smoothed, and left alone while falling.
-   */
-  private updateTilt(world: World, t: TankState, v: TankView, x: number, z: number, a: number, dt: number): void {
-    let pitch = 0;
-    let roll = 0;
-    if (!t.isStatic && t.vz === 0) {
-      const c = Math.cos(a);
-      const s = Math.sin(a);
-      const hl = t.halfLength * 0.8;
-      const hw = t.halfWidth * 0.8;
-      const map = world.map;
-      const front = groundHeight(map, x + c * hl, z + s * hl);
-      const back = groundHeight(map, x - c * hl, z - s * hl);
-      const right = groundHeight(map, x - s * hw, z + c * hw);
-      const left = groundHeight(map, x + s * hw, z - c * hw);
-      // Ignore cliffs under an edge (only real slopes tilt the hull).
-      if (Math.abs(front - back) < 1.5) pitch = Math.atan2(front - back, hl * 2);
-      if (Math.abs(left - right) < 1.5) roll = Math.atan2(left - right, hw * 2);
-    }
-    const k = 1 - Math.exp(-dt * 10);
-    v.pitch += (pitch - v.pitch) * k;
-    v.roll += (roll - v.roll) * k;
-    v.group.rotation.z = v.pitch;
-    v.group.rotation.x = v.roll;
-  }
 
   /** Interpolated ground point of a drawn (alive) tank after sync(), or null. Do not modify. */
   tankAnchor(id: number): Readonly<THREE.Vector3> | null {

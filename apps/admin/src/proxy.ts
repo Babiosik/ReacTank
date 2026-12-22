@@ -6,7 +6,7 @@ import { canAccess, HOME } from '@/lib/access';
  * Pages need an Auth.js session; without one the request goes to /login.
  * Admin-only pages (lib/access.ts) send a player home. Exceptions (see
  * `matcher`): the login page, Auth.js routes, Next assets and the machine
- * APIs the game server calls with its Bearer token (/api/config/active,
+ * APIs the game server calls with its Bearer token (/api/config/active, /api/maps/active,
  * /api/matches, /api/game/*), which check their own credentials.
  */
 export const proxy = auth((request) => {
@@ -28,5 +28,5 @@ export const proxy = auth((request) => {
 });
 
 export const config = {
-  matcher: ['/((?!login|api/auth|api/config/active|api/matches|api/game|_next/static|_next/image|favicon\\.ico|icon\\.svg).*)'],
+  matcher: ['/((?!login|api/auth|api/config/active|api/maps/active|api/matches|api/game|_next/static|_next/image|favicon\\.ico|icon\\.svg).*)'],
 };

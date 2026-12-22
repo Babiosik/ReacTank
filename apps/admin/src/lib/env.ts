@@ -23,4 +23,8 @@ export const env = {
   get gameServerUrl(): string {
     return process.env.GAME_SERVER_URL ?? 'http://localhost:2567';
   },
+  /** Game client URL: the map editor's test drive / 3D preview open it. */
+  get gameUrl(): string {
+    return process.env.GAME_URL ?? 'http://localhost:5173';
+  },
 };

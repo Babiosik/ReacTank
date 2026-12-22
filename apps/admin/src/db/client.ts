@@ -5,6 +5,7 @@ import { drizzle, type LibSQLDatabase } from 'drizzle-orm/libsql';
 import { migrate } from 'drizzle-orm/libsql/migrator';
 import { env } from '@/lib/env';
 import { seedAdmin } from '@/lib/users';
+import { seedMapsIfEmpty } from '@/lib/maps';
 import { seedIfEmpty } from '@/lib/versions';
 import { runDataMigrations } from './data-migrations';
 import * as schema from './schema';
@@ -29,6 +30,7 @@ export async function prepareDb(url: string, migrationsFolder = MIGRATIONS): Pro
     if (r.changed || r.backup) console.log(`[db] data migration ${r.id}: ${r.changed} rows${r.backup ? `, backup ${r.backup}` : ''}`);
   }
   await seedIfEmpty(db);
+  await seedMapsIfEmpty(db);
   return db;
 }
 

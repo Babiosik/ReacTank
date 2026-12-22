@@ -11,7 +11,7 @@ export default async function BalancePage() {
   return (
     <>
       <PageHeader title="Balance" description="Turrets, hulls and rules. Edit, check the analytics, publish: battles pick it up mid-match." />
-      <Workspace sections={['turrets', 'hulls', 'rules', 'analytics']} {...data} />
+      <Workspace sections={['turrets', 'hulls', 'paints', 'rules', 'economy', 'analytics']} {...data} />
     </>
   );
 }

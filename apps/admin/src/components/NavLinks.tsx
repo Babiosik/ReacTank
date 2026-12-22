@@ -1,6 +1,6 @@
 'use client';
 
-import { BarChart3, Bot, Gauge, History, SlidersHorizontal, UserRound, Users } from 'lucide-react';
+import { BarChart3, Bot, Coins, Gauge, History, Map as MapIcon, SlidersHorizontal, UserRound, Users } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
@@ -11,6 +11,8 @@ const LINKS = [
   { href: '/stats', label: 'Stats', icon: BarChart3, admin: false },
   { href: '/profile', label: 'Profile', icon: UserRound, admin: false },
   { href: '/balance', label: 'Balance', icon: SlidersHorizontal, admin: true },
+  { href: '/economy', label: 'Economy', icon: Coins, admin: true },
+  { href: '/maps', label: 'Maps', icon: MapIcon, admin: true },
   { href: '/bots', label: 'Bots', icon: Bot, admin: true },
   { href: '/accounts', label: 'Accounts', icon: Users, admin: true },
 ];

@@ -104,7 +104,7 @@ describe('team deathmatch rules', () => {
 
   it('freezes the round on the results screen, then restarts with a new seed and clean stats', () => {
     const m = quiet({ killLimit: 1 });
-    const a = m.join('a', { name: 'Alice', team: 1, hullId: 'heavy', weaponId: 'vii' })!;
+    const a = m.join('a', { name: 'Alice', team: 1, hullId: 'velet', weaponId: 'vii' })!;
     killNextStep(m, m.seats[0][0]!, a.tank);
     expect(m.restartDue()).toBe(false);
     for (let i = 0; i < RESULTS_TICKS; i++) {
@@ -129,14 +129,14 @@ describe('team deathmatch rules', () => {
 
   it('applies a garage change only when the tank respawns', () => {
     const m = quiet({ killLimit: 10 });
-    const a = m.join('a', { hullId: 'medium', weaponId: 'kotyhoroshko' })!;
-    expect(m.requestLoadout('a', 'heavy', 'vii')).toBe(true);
+    const a = m.join('a', { hullId: 'kharakternyk', weaponId: 'kotyhoroshko' })!;
+    expect(m.requestLoadout('a', 'velet', 'vii')).toBe(true);
     for (let i = 0; i < 30; i++) m.step();
-    expect(a.tank.hullId).toBe('medium');
+    expect(a.tank.hullId).toBe('kharakternyk');
     expect(a.tank.weaponId).toBe('kotyhoroshko');
     killNextStep(m, a.tank, m.seats[1][0]!);
     stepUntil(m, () => a.tank.alive);
-    expect(a.tank.hullId).toBe('heavy');
+    expect(a.tank.hullId).toBe('velet');
     expect(a.tank.weaponId).toBe('vii');
     expect(a.tank.hp).toBe(a.tank.maxHp);
   });
@@ -167,7 +167,7 @@ describe('battle settings validation', () => {
     ['too many bots for the map', { ...ok, botsPerTeam: 6 }],
     ['zero seats', { ...ok, botsPerTeam: 0 }],
     ['unknown mode', { ...ok, mode: 'ctf' }],
-    ['unknown difficulty', { ...ok, botDifficulty: 'insane' }],
+    ['bot skill rank 0', { ...ok, botSkillRank: 0 }],
     ['empty name', { ...ok, name: '   ' }],
     ['huge time limit', { ...ok, timeLimitMs: 1e9 }],
     ['fractional kills', { ...ok, killLimit: 2.5 }],
@@ -175,6 +175,11 @@ describe('battle settings validation', () => {
     ['not an object', 'tdm'],
   ])('rejects %s', (_label, input) => {
     expect(parseMatchSettings(input).ok).toBe(false);
+  });
+
+  it('drops the pre-15a bot difficulty of saved settings', () => {
+    const r = parseMatchSettings({ ...ok, botDifficulty: 'hard' });
+    expect(r.ok && 'botDifficulty' in r.settings).toBe(false);
   });
 
   it('allows a practice map only for dev shortcuts', () => {

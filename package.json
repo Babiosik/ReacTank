@@ -9,15 +9,18 @@
     "dev:admin": "pnpm --filter @tanks/admin dev",
     "dev:all": "node scripts/dev-all.mjs",
     "netsim": "pnpm --filter @tanks/server netsim",
+    "bench:bots": "pnpm --filter @tanks/server bench:bots",
     "build": "pnpm --filter @tanks/game build",
     "build:server": "pnpm --filter @tanks/server build",
     "build:all": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test && pnpm test:scripts",
-    "test:scripts": "node --test scripts/public-release.test.mjs",
+    "test:changed": "pnpm -r run test:changed",
+    "test:scripts": "node --test scripts/public-release.test.mjs tools/textures/seam.test.mjs tools/textures/direction.test.mjs",
     "publish:public": "node scripts/publish-public.mjs"
   },
   "devDependencies": {
+    "sharp": "^0.34.5",
     "typescript": "^7.0.2"
   }
 }

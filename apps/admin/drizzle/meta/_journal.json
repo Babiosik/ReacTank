@@ -36,6 +36,83 @@
       "when": 1796433387774,
       "tag": "0004_data_migrations",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1796503819179,
+      "tag": "0005_progression",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1796506337635,
+      "tag": "0006_mods",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1796803554837,
+      "tag": "0007_kill_streaks",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1796813423726,
+      "tag": "0008_first_win_bonus",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1796912909940,
+      "tag": "0009_rank_rewards",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1796923421645,
+      "tag": "0010_supply_drops",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1796925120583,
+      "tag": "0011_buff_drops",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1796930669069,
+      "tag": "0012_maps",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1796938545106,
+      "tag": "0013_melted_hercules",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1797069130764,
+      "tag": "0014_ctf",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "6",
+      "when": 1797099342289,
+      "tag": "0015_cp",
+      "breakpoints": true
     }
   ]
 }

@@ -1,8 +1,52 @@
-import { useState, useSyncExternalStore, type FormEvent } from 'react';
+import { useEffect, useState, useSyncExternalStore, type FormEvent } from 'react';
+import { firstWinStatus, formatWait, rankProgress, type GameConfig } from '@tanks/shared';
 import { account } from '../app/account';
+import { RankIcon } from './Garage';
 
-/** Lobby header: who is signed in (or "guest"), sign in / out. */
-export function AccountBox({ serverUrl, online }: { serverUrl: string; online: boolean }) {
+/** Rank insignia + name, the bar to the next rank and the crystal balance (signed-in players). */
+function RankBox({ config, xp, crystals }: { config: GameConfig; xp: number; crystals: number }) {
+  const p = rankProgress(config.progression, xp);
+  const tip = p.next ? `${xp} XP · до «${p.next.name}» ще ${p.next.xp - xp} XP` : `${xp} XP · найвищий ранг`;
+  return (
+    <div className="rank-box" title={tip}>
+      <RankIcon config={config} rank={p.rank} size={22} />
+      <div className="rank-text">
+        <span className="rank-name">{p.def.name}</span>
+        <div className="rank-bar">
+          <div style={{ transform: `scaleX(${p.fraction})` }} />
+        </div>
+      </div>
+      <span className="crystals" title="Кристали">
+        💎 {crystals}
+      </span>
+    </div>
+  );
+}
+
+/** «Бонус дня доступний» / «Наступний бонус через 5 год 12 хв» (first win of the day, see firstWinStatus). */
+function FirstWinBadge({ config, lastWinBonusAt }: { config: GameConfig; lastWinBonusAt: number | null | undefined }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+  const p = config.progression;
+  if (p.firstWinMultiplier <= 1) return null;
+  const s = firstWinStatus(lastWinBonusAt, now, p.dayTimeZone);
+  const tip = `Перша виграна гра за день: ×${p.firstWinMultiplier} досвіду й кристалів (день починається опівночі, ${p.dayTimeZone})`;
+  return s.available ? (
+    <span className="first-win on" title={tip}>
+      ×{p.firstWinMultiplier} Бонус дня доступний
+    </span>
+  ) : (
+    <span className="first-win" title={tip}>
+      Наступний бонус через {formatWait(s.nextAt! - now)}
+    </span>
+  );
+}
+
+/** Lobby header: who is signed in (or "guest") with rank and crystals, sign in / out. */
+export function AccountBox({ serverUrl, online, config }: { serverUrl: string; online: boolean; config: GameConfig }) {
   useSyncExternalStore(
     (fn) => account.subscribe(fn),
     () => account.version,
@@ -12,6 +56,8 @@ export function AccountBox({ serverUrl, online }: { serverUrl: string; online: b
   if (user) {
     return (
       <div className="account">
+        <RankBox config={config} xp={user.progress.xp} crystals={user.progress.crystals} />
+        <FirstWinBadge config={config} lastWinBonusAt={user.progress.lastWinBonusAt} />
         <span className="account-name" title="Статистика пишеться в акаунт">
           👤 {user.name}
         </span>

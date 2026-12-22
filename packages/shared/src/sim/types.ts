@@ -1,6 +1,9 @@
-import type { GameConfig } from '../config';
+import type { GameConfig, ResolvedConfig } from '../config';
 import type { GridMap, Spawn } from '../map';
 import type { Rng } from '../rng';
+import type { DropSystem } from './drops';
+import type { FlagSystem } from './flags';
+import type { PointSystem } from './points';
 
 export interface TankInput {
   /** -1 reverse .. 1 forward */
@@ -31,6 +34,9 @@ export interface TankState {
   team: number;
   hullId: string;
   weaponId: string;
+  /** Modification levels 0..3 (M0..M3): index into world.res (see gear.ts). */
+  hullLevel: number;
+  weaponLevel: number;
 
   x: number;
   y: number;
@@ -44,6 +50,20 @@ export interface TankState {
   turretAngle: number;
   /** Signed forward speed, m/s. */
   speed: number;
+  /** Sideways speed (after a push), m/s, along the hull's right (-sin, cos); track grip kills it. */
+  sideSpeed: number;
+  /** Turn speed, rad/s (turn inertia: accelerates toward steer * turnRate). */
+  angVel: number;
+  /** On the ground (follows ramps up and down); false only while falling off a ledge. */
+  grounded: boolean;
+  /** Terrain tilt under the hull (smoothed): pitch > 0 = nose up, roll > 0 = left side up. */
+  tiltPitch: number;
+  tiltRoll: number;
+  /** Suspension sway on top of the terrain tilt (spring-damper), radians, and its rates. */
+  swayPitch: number;
+  swayRoll: number;
+  swayPitchVel: number;
+  swayRollVel: number;
 
   /** Pose at the start of the last tick, for render interpolation / lag compensation. */
   prevX: number;
@@ -51,19 +71,30 @@ export interface TankState {
   prevZ: number;
   prevAngle: number;
   prevTurretAngle: number;
+  /** Hull pitch / roll (tilt + sway) at the start of the last tick. */
+  prevPitch: number;
+  prevRoll: number;
 
   /** Collision / hit box: half extents along and across the heading, and height. */
   halfLength: number;
   halfWidth: number;
   bodyHeight: number;
-  /** Shots leave at z + muzzleHeight. */
+  /** Height shots leave from above the ground point, along the hull's up axis (see barrelPose). */
   muzzleHeight: number;
+  /** Turret pivot offset along the heading from the hull center, meters (HullConfig.turretMountX). */
+  mountOffset: number;
   /** Approximate body radius for soft checks (see HullConfig.radius). */
   radius: number;
+  /** HullConfig.mass (pushes and sway divide by it). */
+  mass: number;
   hp: number;
   maxHp: number;
   alive: boolean;
   respawnMs: number;
+  /** Control points: where to respawn (SPAWN_AUTO -1, SPAWN_BASE -2, or a point index; sim/spawn.ts). */
+  spawnChoice: number;
+  /** Spawn protection left, ms (> 0: no damage, pushes or statuses from enemies; ends on the first shot). */
+  protectMs: number;
 
   reloadMs: number;
   /** >0 while a charged shot is pending (Vii). */
@@ -78,6 +109,21 @@ export interface TankState {
   burnDps: number;
   burnDecay: number;
   burnSourceId: number;
+
+  /**
+   * Last enemy that damaged or pushed this tank (stage 14, -1 = none) and the
+   * time left (ms) during which a fall still counts as its kill. Server-only.
+   */
+  blameId: number;
+  blameMs: number;
+
+  /**
+   * Supply drop buffs (stage 12c, sim/buffs.ts), one slot per stat (BUFF_STATS
+   * order): time left (ms, 0 = off), multiplier, drop type index (-1 = none).
+   */
+  buffMs: number[];
+  buffMul: number[];
+  buffType: number[];
 
   /** Continuous weapons: current energy, and lockout after running dry. */
   energy: number;
@@ -95,6 +141,9 @@ export interface TankState {
   /** Garage choice waiting for the next respawn ('' = none). */
   nextHullId: string;
   nextWeaponId: string;
+  /** Levels of the queued choice (used only when the matching id is queued). */
+  nextHullLevel: number;
+  nextWeaponLevel: number;
 }
 
 export interface Projectile {
@@ -114,6 +163,8 @@ export interface Projectile {
   ownerId: number;
   ownerTeam: number;
   weaponId: string;
+  /** Modification level of the weapon at the moment of the shot. */
+  weaponLevel: number;
   bouncesLeft: number;
   distLeft: number;
   /** Bumped every time the pool slot is reused (lets the network layer tell shells apart). */
@@ -133,6 +184,23 @@ export const EventType = {
   Pierce: 7,
   /** Charged weapon started charging. */
   Charge: 8,
+  /**
+   * Supply drops (sim/drops.ts): sourceId = drop type index + 1, (x, y, z) =
+   * landing spot. Announce: value = the crystals inside. Pickup: tankId = the
+   * taker, value = crystals credited (0 for guests / bots), or HP restored
+   * for a heal box (stage 12c).
+   */
+  DropAnnounce: 9,
+  DropLand: 10,
+  DropPickup: 11,
+  /** Capture the flag (sim/flags.ts): value = flag team | FLAG_* bits. */
+  FlagTake: 12,
+  FlagDrop: 13,
+  FlagReturn: 14,
+  FlagCapture: 15,
+  /** Control points (sim/points.ts): value = point index | team << POINT_TEAM_SHIFT (team = who did it). */
+  PointNeutralize: 16,
+  PointCapture: 17,
 } as const;
 export type EventTypeId = (typeof EventType)[keyof typeof EventType];
 
@@ -174,11 +242,17 @@ export interface StatsHook {
   shot(sourceId: number): void;
   /** Shot `shot` damaged or healed `target`; called once per affected tank (dedupe per shot is the sink's job). */
   hit(sourceId: number, target: TankState, shot: number): void;
+  /** `tank` picked up a drop of type `type` holding `crystals`; returns the crystals actually credited (accounts only). */
+  pickup(tank: TankState, type: number, crystals: number): number;
+  /** A drop of type `type` lay its whole life untouched. */
+  dropExpired(type: number): void;
 }
 
 export interface World {
   tick: number;
   config: GameConfig;
+  /** Resolved (item, level) table of `config`, rebuilt with it (applyConfig). */
+  res: ResolvedConfig;
   map: GridMap;
   tanks: TankState[];
   projectiles: Projectile[];
@@ -195,4 +269,10 @@ export interface World {
   shotSeq: number;
   /** Shot whose effects are being applied right now (-1: none, e.g. burn ticks). */
   activeShot: number;
+  /** Supply drops (off unless Match turns them on: server only). */
+  drops: DropSystem;
+  /** Capture the flag (off unless Match turns it on for a ctf round). */
+  flags: FlagSystem;
+  /** Control points (off unless Match turns them on for a cp round). */
+  points: PointSystem;
 }

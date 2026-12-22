@@ -1,0 +1,20 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(**/node_modules/**)",
+      "Read(**/dist/**)",
+      "Read(**/.vite/**)",
+      "Read(**/.next/**)",
+      "Read(**/.next-e2e/**)",
+      "Read(**/pnpm-lock.yaml)",
+      "Read(**/*.db)",
+      "Read(**/*.db-journal)",
+      "Read(**/*.db-wal)",
+      "Read(docs/**/*.png)",
+      "Read(assets-src/**)",
+      "Read(apps/admin/drizzle/meta/**)",
+      "Read(**/test-results/**)",
+      "Read(**/playwright-report/**)"
+    ]
+  }
+}

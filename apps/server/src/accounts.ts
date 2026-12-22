@@ -1,4 +1,4 @@
-import type { MatchRecord } from '@tanks/shared';
+import { emptyProgress, type MatchRecord, type PlayerProgress } from '@tanks/shared';
 import type { AdminLink } from './config';
 
 const TIMEOUT_MS = 3000;
@@ -8,7 +8,28 @@ export interface GameAccount {
   id: number;
   name: string;
   role: string;
-  garage: { hullId: string; weaponId: string } | null;
+  garage: { hullId: string; weaponId: string; paintId?: string } | null;
+  /** XP, crystals and bought items (the room only lets owned hulls / turrets into battle). */
+  progress: PlayerProgress;
+}
+
+const ids = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, 64) : []);
+/** Bought modification levels ('weapon:perun' -> 0..3); junk entries are dropped. */
+const mods = (v: unknown): Record<string, number> => {
+  const out: Record<string, number> = {};
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
+  for (const [k, n] of Object.entries(v).slice(0, 128)) {
+    if (/^(hull|weapon):[a-z][a-z0-9_-]{0,31}$/.test(k) && typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 3) out[k] = n;
+  }
+  return out;
+};
+const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
+
+/** Progress from an admin reply; anything malformed reads as a fresh account (starter kit). */
+export function progressOf(v: unknown): PlayerProgress {
+  if (!v || typeof v !== 'object') return emptyProgress();
+  const p = v as Record<string, unknown>;
+  return { xp: count(p.xp), crystals: count(p.crystals), hulls: ids(p.hulls), weapons: ids(p.weapons), mods: mods(p.mods), paints: ids(p.paints), lastWinBonusAt: count(p.lastWinBonusAt) || null };
 }
 
 export interface AdminReply {
@@ -40,7 +61,7 @@ export async function callAdmin(link: AdminLink, path: string, method: 'POST' | 
 function accountOf(body: unknown): GameAccount | null {
   const u = (body as { user?: Partial<GameAccount> } | null)?.user;
   if (!u || typeof u.id !== 'number' || typeof u.name !== 'string') return null;
-  return { id: u.id, name: u.name, role: String(u.role ?? 'player'), garage: u.garage ?? null };
+  return { id: u.id, name: u.name, role: String(u.role ?? 'player'), garage: u.garage ?? null, progress: progressOf(u.progress) };
 }
 
 /** Game token → account; null when the token is bad or the admin is unreachable (the player joins as a guest). */

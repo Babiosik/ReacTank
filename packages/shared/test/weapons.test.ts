@@ -10,7 +10,7 @@ import {
   setLoadout,
   stepWorld,
   TEAM_DUMMY,
-  TEAM_PLAYERS,
+  TEAM_BLUE,
   TICK_RATE,
   type TankState,
   type World,
@@ -23,7 +23,7 @@ const SPLIT = ['##########', '#........#', '#....#...#', '#....#...#', '#.......
 
 function setup(rows = OPEN, weaponId = 'kotyhoroshko') {
   const world = createWorld(createDefaultConfig(), parseMap(rows, 4));
-  const shooter = addTank(world, { team: TEAM_PLAYERS, hullId: 'medium', weaponId, spawn: { x: 6, y: 12, angle: 0 } });
+  const shooter = addTank(world, { team: TEAM_BLUE, hullId: 'kharakternyk', weaponId, spawn: { x: 6, y: 12, angle: 0 } });
   return { world, shooter };
 }
 
@@ -45,18 +45,18 @@ function hold(world: World, tank: TankState, ticks: number, fire = true): number
 describe('hulls', () => {
   it('light is faster than heavy, heavy has more HP', () => {
     const cfg = createDefaultConfig();
-    expect(cfg.hulls.light!.maxSpeed).toBeGreaterThan(cfg.hulls.medium!.maxSpeed);
-    expect(cfg.hulls.medium!.maxSpeed).toBeGreaterThan(cfg.hulls.heavy!.maxSpeed);
-    expect(cfg.hulls.heavy!.maxHp).toBeGreaterThan(cfg.hulls.light!.maxHp);
+    expect(cfg.hulls.vovkulaka!.maxSpeed).toBeGreaterThan(cfg.hulls.kharakternyk!.maxSpeed);
+    expect(cfg.hulls.kharakternyk!.maxSpeed).toBeGreaterThan(cfg.hulls.velet!.maxSpeed);
+    expect(cfg.hulls.velet!.maxHp).toBeGreaterThan(cfg.hulls.vovkulaka!.maxHp);
   });
 
   it('setLoadout keeps the HP ratio and swaps radius', () => {
     const { world, shooter } = setup();
     shooter.hp = 100; // half of medium 200
-    setLoadout(world, shooter, 'heavy', 'karachun');
+    setLoadout(world, shooter, 'velet', 'karachun');
     expect(shooter.maxHp).toBe(300);
     expect(shooter.hp).toBe(150);
-    expect(shooter.radius).toBe(world.config.hulls.heavy!.radius);
+    expect(shooter.radius).toBe(world.config.hulls.velet!.radius);
     expect(shooter.energy).toBe(world.config.weapons.karachun!.energyMax);
   });
 });
@@ -174,7 +174,7 @@ describe('zmii', () => {
     const { world, shooter } = setup(OPEN, 'zmii');
     const t = dummyAt(world, 14, 12);
     hold(world, shooter, TICK_RATE);
-    setLoadout(world, shooter, 'medium', 'karachun');
+    setLoadout(world, shooter, 'kharakternyk', 'karachun');
     hold(world, shooter, 2);
     expect(t.burnDps).toBe(0);
   });
@@ -191,7 +191,7 @@ describe('mavka (beam)', () => {
 
   it('heals allies', () => {
     const { world, shooter } = setup(OPEN, 'mavka');
-    const ally = dummyAt(world, 14, 12, TEAM_PLAYERS);
+    const ally = dummyAt(world, 14, 12, TEAM_BLUE);
     ally.hp = 50;
     hold(world, shooter, TICK_RATE);
     expect(ally.hp).toBeCloseTo(90, 0);

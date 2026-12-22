@@ -22,6 +22,7 @@ import {
   type WelcomeMessage,
 } from '@tanks/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { BattleRoom } from '../src/BattleRoom';
 import { startServer } from '../src/server';
 import { FixedTicker } from '../src/ticker';
 
@@ -72,7 +73,7 @@ async function connect(join: (c: Client) => Promise<Room>): Promise<TestClient> 
   return tc;
 }
 
-const settings = (o: Partial<MatchSettings> = {}) => defaultMatchSettings({ name: 'Test battle', mapId: 'sandbox', botDifficulty: 'easy', ...o });
+const settings = (o: Partial<MatchSettings> = {}) => defaultMatchSettings({ name: 'Test battle', mapId: 'sandbox', ...o });
 const create = (opts: Record<string, unknown>) => (c: Client) => c.create(ROOM_NAME, { protocol: PROTOCOL_VERSION, ...opts });
 const joinById = (roomId: string, opts: Record<string, unknown> = {}) => (c: Client) => c.joinById(roomId, { protocol: PROTOCOL_VERSION, ...opts });
 
@@ -102,11 +103,11 @@ describe('battle room over a real socket', () => {
 
     await wait(300);
     const listed = lob.rooms.get(a.room.roomId);
-    expect(listed?.metadata).toMatchObject({ name: 'Test battle', mapId: 'sandbox', mode: 'tdm', humans: 1, seats: 10, protocol: PROTOCOL_VERSION });
+    expect(listed?.metadata).toMatchObject({ name: 'Test battle', mapId: 'sandbox', mode: 'tdm', humans: 1, seats: 10, protocol: PROTOCOL_VERSION, teams: [{ humans: 1, seats: 5 }, { humans: 0, seats: 5 }] });
     expect(a.board.find((r) => r.tankId === tankId)).toMatchObject({ name: 'Alice', bot: false, team: 0 });
 
     const start = a.snap.tanks.find((t) => t.id === tankId)!;
-    expect(start.weaponId).toBe('vii');
+    expect(start.weaponId).toBe('kotyhoroshko'); // a guest asking for a locked turret gets the starter kit
     const x0 = start.x;
     const snaps0 = a.snaps;
 
@@ -143,7 +144,7 @@ describe('battle room over a real socket', () => {
     // Garage over the network: queued until the next respawn.
     const before = a.snap.tanks.find((t) => t.id === b.welcome.tankId)!;
     const loadout0 = [before.hullId, before.weaponId];
-    b.room.send(NetMsg.Loadout, { hullId: 'heavy', weaponId: 'karachun' });
+    b.room.send(NetMsg.Loadout, { hullId: 'velet', weaponId: 'karachun' });
     await wait(200);
     const bt = a.snap.tanks.find((t) => t.id === b.welcome.tankId)!;
     expect([bt.hullId, bt.weaponId]).toEqual(loadout0);
@@ -155,6 +156,42 @@ describe('battle room over a real socket', () => {
     expect(a.events).toBeGreaterThan(0);
     await a.room.leave();
     await lob.room.leave();
+  });
+
+  it('joins a listed battle on the team picked in the join dialog', async () => {
+    const lob = await lobby();
+    const a = await connect(create({ settings: settings({ name: 'Pick a team' }), team: 1, name: 'Alice' }));
+    expect(a.welcome.tanks.find((t) => t.id === a.welcome.tankId)!.team).toBe(1);
+    await wait(250);
+    // The lobby lists it: team 1 has the human, so the dialog's suggestion would be team 0; the friend picks team 1 anyway.
+    const listed = lob.rooms.get(a.room.roomId)!;
+    expect(listed.metadata.teams.map((t) => t.humans)).toEqual([0, 1]);
+    const b = await connect(joinById(a.room.roomId, { name: 'Bob', team: 1 }));
+    expect(b.welcome.tanks.find((t) => t.id === b.welcome.tankId)!.team).toBe(1);
+    await wait(250);
+    expect(b.snap.players).toBe(2);
+    expect(b.snap.own.tankId).toBe(b.welcome.tankId);
+    expect(lob.rooms.get(a.room.roomId)?.metadata.teams.map((t) => t.humans)).toEqual([0, 2]);
+    // A third player asks for a team that does not exist: the emptier team.
+    const c = await connect(joinById(a.room.roomId, { name: 'Carol', team: 7 }));
+    expect(c.welcome.tanks.find((t) => t.id === c.welcome.tankId)!.team).toBe(0);
+    await Promise.all([a.room.leave(), b.room.leave(), c.room.leave()]);
+    await lob.room.leave();
+  });
+
+  it('bot ranks follow the creator account, never a rank (or bot skill rank) the client claims (guest = 1)', async () => {
+    const a = await connect(create({ settings: settings({ name: 'Cheater', creatorRank: 30, botSkillRank: 30 }) }));
+    await wait(100);
+    // the dev switch "bots as at rank N" is for admins only: a guest's request is dropped
+    const room = [...BattleRoom.rooms].find((r) => r.roomId === a.room.roomId)!;
+    expect(room.status().settings.botSkillRank).toBeUndefined();
+    const bots = a.board.filter((r) => r.bot);
+    expect(bots.length).toBeGreaterThan(0);
+    for (const r of bots) {
+      expect(r.rank).toBeLessThanOrEqual(1 + createDefaultConfig().progression.botGear.rankSpread);
+      expect(r.name).not.toMatch(/бот/i);
+    }
+    await a.room.leave();
   });
 
   it('closes a battle nobody plays in', async () => {

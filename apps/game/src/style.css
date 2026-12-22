@@ -166,9 +166,8 @@ canvas {
   text-shadow: 0 1px 3px #000;
 }
 
+/* --team0 / --team1 are set from TEAM_COLORS at startup (src/ui/teamColors.ts) */
 :root {
-  --team0: #4ea3ff;
-  --team1: #ff5a4e;
   --accent: #ffd84a;
 }
 
@@ -305,6 +304,29 @@ table.board .heal {
   opacity: 0.8;
 }
 
+.res-team {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.res-switch {
+  font: inherit;
+  font-weight: 700;
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  padding: 6px 14px;
+  cursor: pointer;
+}
+
+.res-switch.team0 {
+  background: #1f4f8a;
+}
+
+.res-switch.team1 {
+  background: #8a2a24;
+}
+
 table.board {
   border-collapse: collapse;
   min-width: 300px;
@@ -350,12 +372,47 @@ table.board tr.me td {
   font-weight: 700;
 }
 
-table.board tr.bot td:first-child {
-  opacity: 0.7;
+.hud-menu,
+.hud-rankup {
+  pointer-events: auto;
 }
 
-.hud-menu {
-  pointer-events: auto;
+.rankup-box {
+  align-items: center;
+  text-align: center;
+  min-width: 280px;
+  animation: rw-pop 0.5s ease-out 1.2s both;
+}
+
+.rankup-box h2 {
+  color: #ffd84a;
+}
+
+.rankup-icon {
+  line-height: 0;
+}
+
+.rankup-name {
+  font-size: 22px;
+  font-weight: 800;
+}
+
+.rankup-more {
+  color: #9aa6b2;
+}
+
+.rankup-reward {
+  font-size: 18px;
+  font-weight: 800;
+  color: #8fe3ff;
+}
+
+.rankup-box button {
+  align-self: stretch;
+}
+
+.rankup-box .rankup-close {
+  background: transparent;
 }
 
 .menu-box {
@@ -449,19 +506,30 @@ table.board tr.bot td:first-child {
   opacity: 0;
 }
 
-.kf-ally {
-  color: #7ee08a;
-  font-weight: 600;
-}
-
-.kf-enemy {
-  color: var(--team1);
+.kf-name {
   font-weight: 600;
 }
 
 .kf-weapon {
   color: #d8dccf;
   font-size: 12px;
+}
+
+.kf-row.chat .kf-weapon {
+  color: #9fe7ff;
+  font-size: 13px;
+  font-style: italic;
+}
+
+.kf-row.chat .kf-name::after {
+  content: ':';
+}
+
+.kf-tag {
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
 }
 
 .menu-box label {
@@ -543,6 +611,143 @@ table.board tr.bot td:first-child {
   animation-duration: 0.7s;
 }
 
+/* kill streak callout: own streaks, first blood, ended streak */
+.hud-streak {
+  position: absolute;
+  top: 24%;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: 40px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  color: var(--accent);
+  text-shadow: 0 2px 6px #000, 0 0 18px rgba(255, 140, 40, 0.55);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.hud-streak.show {
+  animation: streak 2s ease-out forwards;
+}
+
+@keyframes streak {
+  0% {
+    opacity: 0;
+    transform: scale(1.6);
+  }
+  12% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  75% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.96) translateY(-12px);
+  }
+}
+
+/* supply drop crystals: «+1» rising over the own tank */
+.hud-float {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  font-size: 22px;
+  font-weight: 800;
+  color: #7fd4ff;
+  text-shadow: 0 1px 4px #000;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.hud-float.show {
+  animation: hud-float 1.2s ease-out forwards;
+}
+
+/* medkit: «+N HP» */
+.hud-float[data-kind='heal'] {
+  color: #6cff8a;
+}
+
+/* own buffs (stage 12c): emblem, seconds left and a draining bar, above the HP bar */
+.hud-buffs {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  min-height: 0;
+}
+
+.hud-buff {
+  --buff: #fff;
+  position: relative;
+  width: 40px;
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  padding: 4px 0 3px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.45);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--buff) 60%, transparent);
+}
+
+.hud-buff[hidden] {
+  display: none;
+}
+
+.hud-buff svg {
+  width: 20px;
+  height: 20px;
+  fill: var(--buff);
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--buff) 70%, transparent));
+}
+
+.hud-buff b {
+  font-size: 11px;
+  line-height: 1;
+}
+
+.hud-buff i {
+  width: 30px;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.15);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.hud-buff i > span {
+  display: block;
+  height: 100%;
+  background: var(--buff);
+  transform-origin: left;
+}
+
+.hud-buff.ending svg {
+  animation: hud-buff-blink 0.5s steps(2, jump-none) infinite;
+}
+
+@keyframes hud-buff-blink {
+  to {
+    opacity: 0.35;
+  }
+}
+
+@keyframes hud-float {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -30%) scale(0.8);
+  }
+  15% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -160%) scale(1);
+  }
+}
+
 @keyframes hitmarker {
   0% {
     opacity: 1;
@@ -556,4 +761,288 @@ table.board tr.bot td:first-child {
     opacity: 0;
     transform: scale(0.9);
   }
+}
+
+/* progression: rank insignia in tables / kill feed, round reward on the results screen */
+.rank-icon {
+  display: inline-flex;
+  vertical-align: -3px;
+  margin-right: 5px;
+  line-height: 0;
+}
+
+.res-reward {
+  margin: 8px auto 12px;
+  padding: 10px 14px;
+  max-width: 420px;
+  background: rgba(0, 0, 0, 0.35);
+  text-align: center;
+}
+
+.rw-gain {
+  display: flex;
+  justify-content: center;
+  gap: 18px;
+  font-size: 20px;
+  font-weight: 800;
+}
+
+.rw-xp {
+  color: #ffd84a;
+}
+
+.rw-cr {
+  color: #8fe3ff;
+}
+
+.rw-first {
+  align-self: center;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: #ffb02e;
+  color: #1b1405;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.rw-none {
+  color: #9aa6b2;
+}
+
+.rw-rank {
+  margin-top: 8px;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 4px;
+  text-align: left;
+}
+
+.rw-rank small {
+  grid-column: 1 / -1;
+  color: #9aa6b2;
+}
+
+.rw-bar {
+  grid-column: 1 / -1;
+  height: 6px;
+  background: #121820;
+}
+
+.rw-bar > div {
+  height: 100%;
+  background: #ffd84a;
+  transform-origin: left;
+  transition: transform 1.2s ease-out 0.3s;
+}
+
+.rw-up {
+  margin-top: 8px;
+  font-size: 18px;
+  font-weight: 800;
+  color: #ffd84a;
+  animation: rw-pop 0.6s ease-out 1.4s both;
+}
+
+@keyframes rw-pop {
+  from {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+/* Map editor 3D preview (stage 13b): no tank, so no tank HUD. */
+.free-cam .hud-bars,
+.free-cam .hud-vignette,
+.free-cam .hud-help,
+.free-cam .hud-help-hint,
+.free-cam .hud-score {
+  display: none !important;
+}
+
+/* Test drive / 3D preview: the banner is a small label at the bottom, not the big connection message. */
+.test-drive .hud-conn {
+  top: auto;
+  bottom: 14px;
+  font-size: 13px;
+  opacity: 0.85;
+  pointer-events: none;
+}
+
+/* capture the flag (stage 16a): flag status under the score, arrows toward flags off screen */
+.hud-flags {
+  position: absolute;
+  top: 86px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 14px;
+  font-size: 13px;
+  background: rgba(0, 0, 0, 0.4);
+  padding: 3px 12px;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+
+.free-cam .hud-flags {
+  display: none;
+}
+
+.hud-flags .fl {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.hud-flags .fl.alert {
+  animation: fl-blink 0.8s ease-in-out infinite alternate;
+}
+
+@keyframes fl-blink {
+  from { opacity: 1; }
+  to { opacity: 0.45; }
+}
+
+.fl-icon {
+  display: inline-block;
+  width: 12px;
+  height: 14px;
+  background: currentColor;
+  clip-path: polygon(0 0, 18% 0, 18% 8%, 100% 30%, 18% 55%, 18% 100%, 0 100%);
+}
+
+.hud-flag-arrow {
+  position: absolute;
+  width: 0;
+  height: 0;
+  border-top: 11px solid transparent;
+  border-bottom: 11px solid transparent;
+  border-left: 22px solid currentColor;
+  filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.9));
+  pointer-events: none;
+}
+
+/* control points (stage 16b): point panel under the score, arrows toward points being taken, respawn place picker */
+.neutral {
+  color: #d9ccb8;
+}
+
+.hud-points {
+  position: absolute;
+  top: 86px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 10px;
+  font-size: 14px;
+  background: rgba(0, 0, 0, 0.4);
+  padding: 4px 12px;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+
+.free-cam .hud-points,
+.free-cam .hud-spawn {
+  display: none;
+}
+
+.hud-points .pt {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 26px;
+}
+
+.hud-points .pt > b {
+  font-size: 15px;
+  line-height: 1;
+}
+
+.pt-bar {
+  display: block;
+  width: 26px;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.pt-bar > i {
+  display: block;
+  height: 100%;
+  background: currentColor;
+}
+
+.hud-points .pt.capturing {
+  animation: fl-blink 0.6s ease-in-out infinite alternate;
+}
+
+.hud-points .pt.contested > b {
+  text-decoration: underline wavy;
+}
+
+/* many points: letters in a progress ring */
+.hud-points.compact {
+  gap: 5px;
+}
+
+.hud-points.compact .pt {
+  min-width: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  justify-content: center;
+  background: conic-gradient(currentColor var(--fill), rgba(255, 255, 255, 0.15) 0);
+}
+
+.hud-points.compact .pt > b {
+  font-size: 12px;
+  width: 16px;
+  height: 16px;
+  line-height: 16px;
+  text-align: center;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.75);
+}
+
+.hud-spawn {
+  position: absolute;
+  left: 50%;
+  bottom: 120px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  background: rgba(0, 0, 0, 0.55);
+  border-radius: 10px;
+  font-size: 13px;
+  pointer-events: auto;
+}
+
+.hud-spawn canvas {
+  display: block;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.hud-spawn-title {
+  font-weight: 600;
+}
+
+.hud-spawn-hint {
+  opacity: 0.8;
+  font-size: 12px;
+}
+
+.hud-spawn[hidden],
+.hud-points[hidden] {
+  display: none;
 }

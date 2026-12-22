@@ -1,5 +1,8 @@
 import * as THREE from 'three';
+import { ENV_ATLAS, TANK_ATLAS, type PaintConfig } from '@tanks/shared';
+import { injectSurface } from './surfaceShader';
 import { overheadBarMaterial, overheadNameMaterial } from './overheadShaders';
+import { createPaintUniforms, injectPaint, paintUniformsOf, setPaintUniforms } from './paintShader';
 import type { QualityPreset } from './quality';
 import type { TextureStore } from './textures';
 
@@ -7,7 +10,11 @@ import type { TextureStore } from './textures';
  * Object code never creates materials. It binds meshes to a semantic key and
  * the factory picks the implementation for the current preset.
  *
- * - solid: vertex-colored world/tank geometry
+ * - solid: vertex-colored world geometry; on medium+ the env texture atlas
+ *          (render/surfaceShader.ts, world-projected, per-vertex `surf` layers)
+ * - tank:  vertex-colored tank hull / turret; on medium+ also the paint pattern
+ *          from the shared atlas (render/paintShader.ts), set per mesh with setPaint,
+ *          and the tank texture atlas (model-projected)
  * - fx:    unlit, tinted per instance (projectiles, sparks); not tone-mapped so it blooms
  * - blob:  fake contact shadow
  * - debugLine: unlit vertex-colored lines drawn on top (bot debug overlay)
@@ -15,7 +22,7 @@ import type { TextureStore } from './textures';
  * - overheadName / overheadNameHidden: instanced name labels from the name
  *   atlas; the first draws through walls (allies), the second is depth-tested (enemies)
  */
-export type MaterialKey = 'solid' | 'fx' | 'blob' | 'debugLine' | 'overheadBar' | 'overheadName' | 'overheadNameHidden';
+export type MaterialKey = 'solid' | 'tank' | 'fx' | 'blob' | 'debugLine' | 'overheadBar' | 'overheadName' | 'overheadNameHidden';
 
 /** Anything with a `material` slot the factory can manage. */
 export type Bindable = THREE.Mesh | THREE.LineSegments;
@@ -29,6 +36,8 @@ interface Binding {
   own: THREE.Material | null;
   unique: boolean;
   plain: boolean;
+  /** Paint of a 'tank' binding (kept across preset rebuilds). */
+  paint: PaintConfig | null;
 }
 
 export interface BindOptions {
@@ -60,6 +69,7 @@ export class MaterialFactory {
     if (!m) {
       m = this.create(key);
       this.decorate?.(m, key);
+      this.finish(m, key);
       this.mats.set(key, m);
     }
     return m;
@@ -74,10 +84,23 @@ export class MaterialFactory {
       own: null,
       unique: (opts.unique ?? false) || (opts.plain ?? false),
       plain: opts.plain ?? false,
+      paint: null,
     };
     this.bindings.push(b);
     this.apply(b);
     return mesh;
+  }
+
+  /**
+   * Paints a 'tank' mesh bound with `unique` / `plain`: only uniforms change
+   * (medium+), never the program. Low ignores it (colors are in the geometry).
+   */
+  setPaint(mesh: Bindable, paint: PaintConfig | null): void {
+    const b = this.bindings.find((x) => x.mesh === mesh);
+    if (!b) return;
+    b.paint = paint;
+    const u = b.own ? paintUniformsOf(b.own) : null;
+    if (u) setPaintUniforms(u, paint);
   }
 
   unbind(mesh: Bindable): void {
@@ -92,6 +115,8 @@ export class MaterialFactory {
     this.decorate = decorate;
     this.mats = new Map();
     if (!preset.normalMaps) this.textures.releaseHeavy();
+    if (preset.materials === 'lambert') this.textures.releasePaint();
+    this.textures.releaseSurfaces(preset.materials === 'lambert' ? 0 : preset.textureCell, preset.normalMaps);
     for (const b of this.bindings) this.apply(b);
     old.forEach((m) => m.dispose());
   }
@@ -101,6 +126,9 @@ export class MaterialFactory {
       const prev = b.own;
       b.own = this.create(b.key);
       if (!b.plain) this.decorate?.(b.own, b.key);
+      this.finish(b.own, b.key);
+      const u = paintUniformsOf(b.own);
+      if (u) setPaintUniforms(u, b.paint);
       if (prev && 'color' in prev && 'color' in b.own) {
         // keep the current tint across a preset change
         (b.own as THREE.MeshLambertMaterial).color.copy((prev as THREE.MeshLambertMaterial).color);
@@ -118,10 +146,24 @@ export class MaterialFactory {
     b.mesh.receiveShadow = realShadows && b.receiveShadow;
   }
 
+  /**
+   * Last step after create + decorate: the paint patch for tanks on medium+ (needs the atlas), then the texture
+   * atlases (stage 11) for the map ('solid', world projection) and tanks (model projection).
+   */
+  private finish(m: THREE.Material, key: MaterialKey): void {
+    const p = this.preset;
+    if (key === 'tank' && p.materials !== 'lambert') injectPaint(m, createPaintUniforms(this.textures.paintAtlas()));
+    if ((key === 'solid' || key === 'tank') && p.textureCell > 0 && p.materials !== 'lambert') {
+      const layout = key === 'solid' ? ENV_ATLAS : TANK_ATLAS;
+      injectSurface(m, this.textures.surface(layout, p.textureCell, p.normalMaps), key === 'solid' ? 'world' : 'model');
+    }
+  }
+
   private create(key: MaterialKey): THREE.Material {
     const p = this.preset;
     switch (key) {
       case 'solid':
+      case 'tank':
         if (p.materials === 'lambert') {
           return new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
         }

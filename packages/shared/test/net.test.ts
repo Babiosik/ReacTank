@@ -1,66 +1,43 @@
 import { describe, expect, it } from 'vitest';
 import {
   addTank,
-  BOT_PROFILES,
   ByteWriter,
-  ClockSync,
   createDefaultConfig,
   createInput,
   createInputPacket,
   createMirrorWorld,
-  createRng,
   createSnapshot,
   createWorld,
-  decodeEvents,
   decodeInputPacket,
   decodeSnapshot,
   encodeInputPacket,
-  EventQueue,
-  EventType,
   fireHitscan,
   INPUT_REDUNDANCY,
-  INTERP_DELAY_TICKS,
-  Match,
+  loadMap,
   MAPS,
   parseMap,
   PoseHistory,
   Predictor,
+  pushTank,
   quantizeInput,
-  rngNext,
+  respawnTank,
   setInput,
   setupBattle,
   defaultMatchSettings,
   teamSeats,
-  SnapshotBuffer,
-  STEP_MS,
   stepWorld,
   TEAM_DUMMY,
-  TEAM_PLAYERS,
+  TEAM_BLUE,
   updateBots,
   type InputFrame,
-  type NetEvent,
-  type Snapshot,
-  type TankInput,
   type TankState,
   type World,
+  resolveBotSkill,
+  rollBotSeats,
+  setLoadout,
 } from '../src';
-
-function battle(mapId: string, seed: number, botDifficulty: 'easy' | 'normal' | 'hard' = 'normal'): Match {
-  return new Match({ settings: defaultMatchSettings({ mapId, botDifficulty, killLimit: undefined }), seed });
-}
-
-/** Scripted driving: forward, turns, turret, reverse, stops; deterministic per tick. */
-function scriptInput(tick: number, out: TankInput, variant = 0): TankInput {
-  const phase = Math.floor(tick / 45 + variant) % 8;
-  out.throttle = [1, 1, 1, 0, -1, 1, 0.5, 0][phase]!;
-  out.steer = [0, 0.6, -1, 0, 0.4, 0, -0.3, 0][phase]!;
-  out.turret = [0, 0, 1, -1, 0, 0.5, 0, 0][phase]!;
-  out.centerTurret = tick % 97 === 0;
-  out.fire = tick % 23 < 3;
-  out.aimTurret = phase >= 6;
-  out.aimAngle = tick * 0.05 - 2;
-  return out;
-}
+import { SKILL_RANK } from './bot-helpers';
+import { battle, scriptInput } from './net-helpers';
 
 function tankFields(t: TankState) {
   return [t.id, t.x, t.y, t.z, t.vz, t.angle, t.turretAngle, t.speed, t.hp, t.alive, t.reloadMs, t.energy, t.slowMs, t.burnDps, t.hullId, t.weaponId];
@@ -114,12 +91,12 @@ describe('match server core', () => {
     expect(botCount).toBe(10);
     const a = m.join('a')!;
     expect(a.tank).toBe(m.seats[0][0]);
-    const b = m.join('b', { hullId: 'heavy', weaponId: 'vii' })!;
+    const b = m.join('b', { hullId: 'velet', weaponId: 'vii' })!;
     expect(b.tank.team).toBe(1); // fewer humans there
     expect(m.bots.bots.length).toBe(botCount - 2);
     expect(m.bots.bots.some((x) => x.tank === a.tank || x.tank === b.tank)).toBe(false);
     // a fresh spawn with the chosen loadout right away
-    expect(b.tank.hullId).toBe('heavy');
+    expect(b.tank.hullId).toBe('velet');
     expect(b.tank.weaponId).toBe('vii');
     expect(b.tank.hp).toBe(b.tank.maxHp);
     m.leave('b');
@@ -136,7 +113,7 @@ describe('match server core', () => {
     const m = battle('sandbox', 1);
     const p = m.join('a')!;
     expect(m.requestLoadout('a', 'dummy', 'kotyhoroshko')).toBe(false);
-    expect(m.requestLoadout('a', 'medium', 'nope')).toBe(false);
+    expect(m.requestLoadout('a', 'kharakternyk', 'nope')).toBe(false);
     expect(m.requestLoadout('a', 42, null)).toBe(false);
     const w = new ByteWriter();
     const frame = { seq: 1, throttle: 1, steer: 0, turret: 0, centerTurret: false, fire: false, aimTurret: false, aimAngle: 0 };
@@ -159,13 +136,23 @@ describe('determinism through the network layer', () => {
     const config = createDefaultConfig();
     // Reference: what the offline client runs.
     const def = MAPS.sandbox!;
-    const ref = createWorld(config, parseMap(def.rows, def.cellSize), seed);
-    const settings = defaultMatchSettings({ mapId: 'sandbox', killLimit: undefined });
-    const setup = setupBattle(ref, settings, BOT_PROFILES.normal!);
+    const ref = createWorld(config, loadMap(def), seed);
+    const settings = defaultMatchSettings({ mapId: 'sandbox', killLimit: undefined, botSkillRank: SKILL_RANK.normal });
+    const setup = setupBattle(ref, settings);
+    // Match rolls its bots (identity + gear + aggression per team) from world.rng right after the setup
+    const slots = [...setup.seats[0], ...setup.seats[1]];
+    rollBotSeats(config, slots.map((t) => t.id), 1, ref.rng, undefined, slots.map((t) => t.team)).forEach(({ gear: g, identity }, i) => {
+      setLoadout(ref, slots[i]!, g.hullId, g.weaponId, g.hullLevel, g.weaponLevel);
+      slots[i]!.hp = slots[i]!.maxHp;
+      setup.bots.bots.find((b) => b.tank === slots[i])!.profile = resolveBotSkill(config, settings.botSkillRank!, identity.aggression);
+    });
     const refP = setup.seats[0][0]!;
     const refB = setup.seats[1][0]!;
     for (const t of [refP, refB]) setup.bots.bots.splice(setup.bots.bots.findIndex((x) => x.tank === t), 1);
     expect(teamSeats(settings, 1)).toBe(5);
+    // Match.join seats a human with respawnTank (a fresh zone point from world.rng).
+    respawnTank(ref, refP);
+    respawnTank(ref, refB);
 
     const m = battle('sandbox', seed, 'normal');
     m.join('a');
@@ -223,7 +210,7 @@ describe('determinism through the network layer', () => {
   });
 
   it('client decodes the snapshot close to the server state, and its prediction matches exactly', () => {
-    const m = battle('sandbox', 5);
+    const m = battle('sandbox', 5, 'easy');
     const p = m.join('a')!;
     const config = createDefaultConfig();
     const mirror = createMirrorWorld(config, m.welcome(p));
@@ -233,10 +220,13 @@ describe('determinism through the network layer', () => {
     const input = createInput();
     let maxPos = 0;
     let maxAng = 0;
+    let pushedMatches = 0;
     for (let tick = 0; tick < 450; tick++) {
       const frame = pred.step(scriptInput(tick, input));
       // Zero latency: the server gets the input right away.
       m.receiveInput('a', encodeInputPacket(w, [frame], 1, m.world.tick).slice());
+      // Someone else's hit pushes us (server only): the predictor learns it from the snapshot.
+      if (tick === 200) pushTank(p.tank, 0, 1, 8);
       m.step();
       expect(decodeSnapshot(m.snapshotFor(p), m.ids, snap)).toBe(true);
       expect(snap.own.ackSeq).toBe(frame.seq);
@@ -251,225 +241,20 @@ describe('determinism through the network layer', () => {
       // Without other influences the prediction lands exactly where the server is.
       pred.reconcile(snap);
       if (pred.lastCorrection === 0) {
-        expect([pred.tank.x, pred.tank.y, pred.tank.z, pred.tank.angle]).toEqual([p.tank.x, p.tank.y, p.tank.z, p.tank.angle]);
+        const a = pred.tank;
+        const b = p.tank;
+        expect([a.x, a.y, a.z, a.angle, a.sideSpeed, a.angVel, a.swayPitch, a.swayRoll, a.swayPitchVel, a.tiltPitch, a.grounded]).toEqual([
+          b.x, b.y, b.z, b.angle, b.sideSpeed, b.angVel, b.swayPitch, b.swayRoll, b.swayPitchVel, b.tiltPitch, b.grounded,
+        ]);
+        if (tick > 200 && tick < 215 && b.sideSpeed !== 0) pushedMatches++;
       }
     }
+    // Right after the push (still sliding sideways) the prediction is exact again.
+    expect(pushedMatches).toBeGreaterThan(0);
     expect(maxPos).toBeLessThanOrEqual(0.0026);
     expect(maxAng).toBeLessThan(1e-4);
     // Bots bumping into us (and their shots) cause the only corrections.
     expect(pred.corrections).toBeLessThan(60);
-  });
-});
-
-/** A one-way link with latency and jitter that keeps order (like a TCP stream). */
-class Link {
-  private q: { at: number; data: Uint8Array }[] = [];
-  private last = 0;
-  constructor(
-    private readonly latency: number,
-    private readonly jitter: number,
-    private readonly rng = createRng(17),
-  ) {}
-  send(now: number, data: Uint8Array): void {
-    const at = Math.max(this.last, now + this.latency + (rngNext(this.rng) * 2 - 1) * this.jitter);
-    this.last = at;
-    this.q.push({ at, data: data.slice() });
-  }
-  receive(now: number, out: (d: Uint8Array) => void): void {
-    while (this.q.length && this.q[0]!.at <= now) out(this.q.shift()!.data);
-  }
-}
-
-describe('reconciliation under latency', () => {
-  it('150 ms RTT with jitter: the drawn own tank never jumps and ends where the server has it', () => {
-    const m = battle('sandbox', 11);
-    const p = m.join('a', { hullId: 'light', weaponId: 'kotyhoroshko' })!;
-    m.step();
-    const config = createDefaultConfig();
-    const pred = new Predictor(createMirrorWorld(config, m.welcome(p)), p.tank.id);
-    const up = new Link(75, 25, createRng(1));
-    const down = new Link(75, 25, createRng(2));
-    const clock = new ClockSync();
-    const snap = createSnapshot();
-    const w = new ByteWriter();
-    const send: InputFrame[] = [];
-    const input = createInput();
-    const pose = { x: 0, y: 0, z: 0, angle: 0, turretAngle: 0 };
-
-    const DRIVE_MS = 15000;
-    const END_MS = DRIVE_MS + 2500;
-    const FRAME_MS = 1000 / 60;
-    const SERVER_PHASE = 7;
-    let serverNext = SERVER_PHASE;
-    let frameNext = 0;
-    let acc = 0;
-    let clientTick = 0;
-    let lastPose: { x: number; y: number } | null = null;
-    let maxExcess = 0;
-    let maxCorrection = 0;
-    let teleports = 0;
-    /** Largest per-frame displacement caused by networking (reconcile + smoothing), not by driving. */
-    let maxNetJump = 0;
-    const maxSpeed = config.hulls.light!.maxSpeed;
-
-    for (let now = 0; now <= END_MS; now += 0.5) {
-      // server: deliver inputs, tick at 30 Hz
-      if (now >= serverNext) {
-        serverNext += STEP_MS;
-        up.receive(now, (d) => m.receiveInput('a', d));
-        m.step();
-        if (m.snapshotDue()) down.send(now, m.snapshotFor(p));
-      }
-      // client: frames at 60 Hz, fixed 30 Hz ticks inside
-      if (now >= frameNext) {
-        frameNext += FRAME_MS;
-        down.receive(now, (d) => {
-          expect(decodeSnapshot(d, m.ids, snap)).toBe(true);
-          clock.observe(snap.tick, now);
-          const wasAlive = pred.tank.alive;
-          const before = { ...pred.renderPose(acc / STEP_MS, pose) };
-          pred.reconcile(snap);
-          const after = pred.renderPose(acc / STEP_MS, pose);
-          const jump = Math.hypot(after.x - before.x, after.y - before.y, after.z - before.z);
-          if (wasAlive !== pred.tank.alive || pred.lastCorrection > 4) {
-            // Death / respawn teleports are meant to snap.
-            teleports++;
-            lastPose = null;
-          } else if (now > 1000) {
-            maxCorrection = Math.max(maxCorrection, pred.lastCorrection);
-            maxNetJump = Math.max(maxNetJump, jump);
-          }
-        });
-        acc += FRAME_MS;
-        while (acc >= STEP_MS) {
-          acc -= STEP_MS;
-          if (now < DRIVE_MS) scriptInput(clientTick, input);
-          else Object.assign(input, createInput());
-          input.fire = false;
-          send.push(pred.step(input));
-          if (send.length > INPUT_REDUNDANCY) send.shift();
-          up.send(now, encodeInputPacket(w, send, send.length, clock.serverTick(now) - INTERP_DELAY_TICKS));
-          clientTick++;
-        }
-        const ex = pred.err.x;
-        const ey = pred.err.y;
-        pred.smooth(FRAME_MS / 1000);
-        maxNetJump = Math.max(maxNetJump, Math.hypot(pred.err.x - ex, pred.err.y - ey));
-        pred.renderPose(acc / STEP_MS, pose);
-        if (lastPose) {
-          const moved = Math.hypot(pose.x - lastPose.x, pose.y - lastPose.y);
-          maxExcess = Math.max(maxExcess, moved - (maxSpeed * FRAME_MS) / 1000);
-        }
-        lastPose = { x: pose.x, y: pose.y };
-      }
-    }
-    const dist = Math.hypot(pred.tank.x - p.tank.x, pred.tank.y - p.tank.y);
-    console.log(
-      `reconcile @150ms±25ms: max correction ${(maxCorrection * 100).toFixed(1)} cm, ` +
-        `max per-frame jump from networking ${(maxNetJump * 100).toFixed(1)} cm, ` +
-        `max frame step beyond top speed ${(Math.max(0, maxExcess) * 100).toFixed(1)} cm (wall / cliff pushes, same offline), ` +
-        `corrections ${pred.corrections}, deaths/respawns ${teleports}, server starved ${p.starvedTicks} ticks, final gap ${(dist * 100).toFixed(2)} cm`,
-    );
-    expect(maxNetJump).toBeLessThan(0.1); // N = 10 cm per frame
-    expect(dist).toBeLessThan(0.01);
-    expect(Math.hypot(pred.err.x, pred.err.y)).toBeLessThan(0.01);
-  });
-});
-
-describe('client interpolation', () => {
-  it('draws remote tanks between snapshots and holds at the newest', () => {
-    const m = battle('arena', 3);
-    const p = m.join('a')!;
-    const view = createMirrorWorld(createDefaultConfig(), m.welcome(p));
-    const buf = new SnapshotBuffer();
-    const snap = createSnapshot();
-    const snaps: Snapshot[] = [];
-    for (let i = 0; i < 60; i++) {
-      m.step();
-      if (m.snapshotDue()) {
-        decodeSnapshot(m.snapshotFor(p), m.ids, snap);
-        buf.push(snap);
-        snaps.push(structuredClone(snap));
-      }
-    }
-    const a = snaps[snaps.length - 3]!;
-    const b = snaps[snaps.length - 2]!;
-    const mover = a.tanks.findIndex((t, i) => t.id !== p.tank.id && t.alive && Math.abs(t.x - b.tanks[i]!.x) > 0.01);
-    expect(mover).toBeGreaterThanOrEqual(0);
-    buf.sample((a.tick + b.tick) / 2, view, p.tank.id);
-    expect(view.tanks[mover]!.x).toBeCloseTo((a.tanks[mover]!.x + b.tanks[mover]!.x) / 2, 5);
-    // out-of-order / duplicate snapshots are ignored
-    expect(buf.push(a)).toBe(false);
-    buf.sample(1e9, view, p.tank.id);
-    expect(view.tanks[mover]!.x).toBeCloseTo(snaps[snaps.length - 1]!.tanks[mover]!.x, 5);
-  });
-
-  it('keeps the flight direction of interpolated shells (for tracers)', () => {
-    const m = battle('arena', 3);
-    const p = m.join('a')!;
-    const view = createMirrorWorld(createDefaultConfig(), m.welcome(p));
-    const buf = new SnapshotBuffer();
-    const snap = createSnapshot();
-    const snaps: Snapshot[] = [];
-    for (let i = 0; i < 600; i++) {
-      m.step();
-      if (m.snapshotDue()) {
-        decodeSnapshot(m.snapshotFor(p), m.ids, snap);
-        buf.push(snap);
-        snaps.push(structuredClone(snap));
-      }
-    }
-    // Find two consecutive snapshots sharing a shell and check the drawn one points from a to b.
-    let checked = 0;
-    for (let s = 1; s < snaps.length && checked < 5; s++) {
-      const a = snaps[s - 1]!;
-      const b = snaps[s]!;
-      for (const pb of b.projectiles.slice(0, b.projectileCount)) {
-        const pa = a.projectiles.slice(0, a.projectileCount).find((q) => q.slot === pb.slot && q.gen === pb.gen);
-        if (!pa || Math.hypot(pb.x - pa.x, pb.y - pa.y) < 0.5) continue;
-        const local = new SnapshotBuffer();
-        local.push(a);
-        local.push(b);
-        local.sample((a.tick + b.tick) / 2, view, p.tank.id);
-        const drawn = view.projectiles[pb.slot]!;
-        const h = Math.hypot(drawn.vx, drawn.vy);
-        expect(drawn.active).toBe(true);
-        expect(drawn.vx / h).toBeCloseTo((pb.x - pa.x) / Math.hypot(pb.x - pa.x, pb.y - pa.y), 3);
-        expect(drawn.vy / h).toBeCloseTo((pb.y - pa.y) / Math.hypot(pb.x - pa.x, pb.y - pa.y), 3);
-        checked++;
-        break;
-      }
-    }
-    expect(checked).toBeGreaterThan(0);
-  });
-
-  it('releases events only when the view reaches their tick', () => {
-    const q = new EventQueue();
-    const world = createWorld(createDefaultConfig(), parseMap(MAPS.arena!.rows, 4));
-    const mk = (tick: number): NetEvent => ({ tick, type: EventType.Hit, x: 1, y: 2, z: 3, x2: 0, y2: 0, z2: 0, tankId: 1, sourceId: 2, value: 5, weaponId: 'kotyhoroshko' });
-    q.push(mk(10));
-    q.push(mk(12));
-    expect(q.release(9.5, world)).toBe(0);
-    expect(q.release(10.2, world)).toBe(1);
-    expect(world.events[0]!.value).toBe(5);
-    expect(q.release(20, world, () => false)).toBe(0);
-    expect(q.size).toBe(0);
-  });
-
-  it('events survive the wire', () => {
-    const m = battle('arena', 8);
-    const out: NetEvent[] = [];
-    let total = 0;
-    for (let i = 0; i < 600; i++) {
-      m.step();
-      if (!m.snapshotDue()) continue;
-      const bytes = m.takeEvents();
-      if (!bytes) continue;
-      const n = decodeEvents(bytes, m.ids, out);
-      expect(n).toBeGreaterThan(0);
-      total += n;
-    }
-    expect(total).toBeGreaterThan(10);
   });
 });
 
@@ -479,12 +264,12 @@ describe('hitscan lag compensation', () => {
 
   function scene(): { world: World; shooter: TankState; target: TankState; history: PoseHistory } {
     const world = createWorld(createDefaultConfig(), parseMap(OPEN, 4), 1);
-    const shooter = addTank(world, { team: TEAM_PLAYERS, hullId: 'medium', weaponId: 'vii', spawn: { x: 8, y: 16, angle: 0 } });
-    const target = addTank(world, { team: TEAM_DUMMY, hullId: 'light', weaponId: 'kotyhoroshko', spawn: { x: 40, y: 16, angle: Math.PI / 2 } });
+    const shooter = addTank(world, { team: TEAM_BLUE, hullId: 'kharakternyk', weaponId: 'vii', spawn: { x: 8, y: 16, angle: 0 } });
+    const target = addTank(world, { team: TEAM_DUMMY, hullId: 'vovkulaka', weaponId: 'kotyhoroshko', spawn: { x: 40, y: 16, angle: Math.PI / 2 } });
     const history = new PoseHistory(world.tanks.length);
     history.record(world);
     // The target drives sideways (+y) at full speed for 8 ticks.
-    target.speed = world.config.hulls.light!.maxSpeed;
+    target.speed = world.config.hulls.vovkulaka!.maxSpeed;
     for (let i = 0; i < 8; i++) {
       setInput(target, { ...createInput(), throttle: 1 });
       stepWorld(world);

@@ -1,8 +1,9 @@
-import { cleanPlayerName, createDefaultConfig, MAX_PLAYER_NAME, parseSettings, PLAYABLE_HULLS, type PlayerSettings } from '@tanks/shared';
+import { cleanPlayerName, createDefaultConfig, emptyProgress, MAX_PLAYER_NAME, parseSettings, PLAYABLE_HULLS, type PlayerSettings } from '@tanks/shared';
 import { asc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '@/db/client';
 import { type Garage, type Role, ROLES, type User, users } from '@/db/schema';
+import { progressOf } from '@/lib/economy';
 import { hashPassword, verifyPassword } from '@/lib/password';
 import type { Result } from '@/lib/versions';
 
@@ -15,15 +16,19 @@ export interface PublicUser {
   garage: Garage | null;
   /** Game settings; null until the player first changes one in the game. */
   settings: PlayerSettings | null;
+  /** Progression totals (purchases: economy.ts). */
+  xp: number;
+  crystals: number;
 }
 
 export function toPublic(u: User): PublicUser {
-  return { id: u.id, login: u.login, name: u.name, role: u.role, garage: u.garage ?? null, settings: u.settings ? parseSettings(u.settings) : null };
+  return { id: u.id, login: u.login, name: u.name, role: u.role, garage: u.garage ?? null, settings: u.settings ? parseSettings(u.settings) : null, xp: u.xp, crystals: u.crystals };
 }
 
-/** The account as the game sees it (login / verify / update replies). */
-export function gameUser(u: Pick<PublicUser, 'id' | 'name' | 'role' | 'garage' | 'settings'>) {
-  return { id: u.id, name: u.name, role: u.role, garage: u.garage ?? null, settings: u.settings ?? null };
+/** The account as the game sees it (login / verify / update replies), with its progression (purchases from the DB). */
+export async function gameUser(db: Db, u: Pick<PublicUser, 'id' | 'name' | 'role' | 'garage' | 'settings'>) {
+  const progress = (await progressOf(db, u.id)) ?? emptyProgress();
+  return { id: u.id, name: u.name, role: u.role, garage: u.garage ?? null, settings: u.settings ?? null, progress };
 }
 
 const LoginSchema = z
@@ -43,10 +48,11 @@ export const NewUserSchema = z.object({
 /** Garage from untrusted input: known hull and turret, else null. */
 export function parseGarage(input: unknown): Garage | null {
   if (!input || typeof input !== 'object') return null;
-  const { hullId, weaponId } = input as Record<string, unknown>;
+  const { hullId, weaponId, paintId } = input as Record<string, unknown>;
   if (typeof hullId !== 'string' || !(PLAYABLE_HULLS as readonly string[]).includes(hullId)) return null;
-  if (typeof weaponId !== 'string' || !(weaponId in createDefaultConfig().weapons)) return null;
-  return { hullId, weaponId };
+  const ref = createDefaultConfig();
+  if (typeof weaponId !== 'string' || !(weaponId in ref.weapons)) return null;
+  return typeof paintId === 'string' && paintId in ref.paints ? { hullId, weaponId, paintId } : { hullId, weaponId };
 }
 
 function issues(e: z.ZodError): string[] {

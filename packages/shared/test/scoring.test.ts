@@ -108,6 +108,7 @@ function fakeResult(m: Match) {
     seed: 1,
     configVersion: 'x',
     balanceVersion: 0,
+    mapVersion: 0,
     startTick: 0,
     endTick: 10,
     durationTicks: 10,
@@ -182,7 +183,7 @@ describe('table formatting', () => {
 describe('in-game table (Tab and results)', () => {
   const config = parseOk();
   const src = (name: string, team: number, score: number | null, extra: Partial<BoardSource> = {}): BoardSource => ({
-    name, team, bot: false, me: false, hullId: 'medium', weaponId: 'vii', score,
+    name, team, bot: false, me: false, rank: 0, hullId: 'kharakternyk', weaponId: 'vii', score,
     kills: 1, deaths: 1, damage: 100, healing: 0, shots: 0, hits: 0, ...extra,
   });
 
@@ -196,17 +197,18 @@ describe('in-game table (Tab and results)', () => {
     expect(lines.map((l) => l.name)).toEqual(['top', 'low']);
     expect(lines[0]).toEqual({
       name: 'top', bot: false, me: true,
-      loadout: `${config.hulls.medium!.name} · ${config.weapons.mavka!.name}`,
-      score: '40', kd: '2.5 (10/4)', damage: '1240', healing: '+380', accuracy: '62%',
+      rank: null,
+      loadout: `${config.hulls.kharakternyk!.name} М0 · ${config.weapons.mavka!.name} М0`,
+      score: '40', kd: '2.5 (10/4)', damage: '1240', healing: '+380', accuracy: '62%', streak: '—',
     });
     expect(lines[1]).toMatchObject({ healing: null, accuracy: '—' });
   });
 
   it('results use the last loadout driven, not the history', () => {
     const { m, a } = quiet();
-    a.stats.loadouts.push({ ...a.stats.loadouts[0]!, hullId: 'heavy', weaponId: 'kotyhoroshko', fromTick: 50 });
+    a.stats.loadouts.push({ ...a.stats.loadouts[0]!, hullId: 'velet', weaponId: 'kotyhoroshko', weaponLevel: 2, fromTick: 50 });
     const line = boardLines([fromParticipant(a.stats, true)], a.tank.team, m.world.config)[0]!;
-    expect(line.loadout).toBe(`${config.hulls.heavy!.name} · ${config.weapons.kotyhoroshko!.name}`);
+    expect(line.loadout).toBe(`${config.hulls.velet!.name} М0 · ${config.weapons.kotyhoroshko!.name} М2`);
   });
 });
 

@@ -4,7 +4,7 @@ import { E2E } from './fixture';
 
 const OUT = path.resolve(import.meta.dirname, '../../../docs/screenshots');
 
-/** Refreshes the README screenshots from the seeded demo history: `SCREENSHOTS=1 pnpm --filter @tanks/admin e2e`. */
+/** Refreshes the docs screenshots (docs/admin.md) from the seeded demo history: `SCREENSHOTS=1 pnpm --filter @tanks/admin e2e`. */
 test.skip(!process.env.SCREENSHOTS, 'set SCREENSHOTS=1 to refresh docs/screenshots');
 
 test('screenshots of the admin pages', async ({ page }) => {

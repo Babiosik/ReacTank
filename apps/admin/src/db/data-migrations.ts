@@ -1,9 +1,10 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { migrateConfigJson, renameWeaponId, type SegmentRow } from '@tanks/shared';
-import { eq } from 'drizzle-orm';
+import { builtInUnlocks, createDefaultConfig, migrateConfigJson, migrateEconomy10a, migrateOwnPatterns12, migratePaintPatterns12, renameHullId, renameWeaponId, upgradeMapData, withConfigDefaults, type MapData, type SegmentRow } from '@tanks/shared';
+import { settleRankRewards } from '@/lib/economy';
+import { and, eq } from 'drizzle-orm';
 import type { Db } from './client';
-import { configVersions, dataMigrations, matchPlayers, users, type Garage } from './schema';
+import { configVersions, dataMigrations, itemMods, mapVersions, matchPlayers, ownedItems, users, type Garage } from './schema';
 
 /**
  * Data migrations: rewrites of stored JSON / ids that a SQL migration cannot
@@ -60,7 +61,170 @@ const turretRename: DataMigration = {
   },
 };
 
-export const DATA_MIGRATIONS: readonly DataMigration[] = [turretRename];
+/**
+ * Stage 10a: 32 ranks and the new unlock order. Every stored balance version
+ * gets the new rank table and the built-in unlock ranks / prices (stats are
+ * kept; XP is kept, so ranks are simply recomputed from it). The light hull
+ * used to be free from rank 1 and now costs crystals: every existing account
+ * keeps it as an owned item (price 0).
+ */
+const economy10a: DataMigration = {
+  id: '0002_ranks_10a',
+  async run(tx) {
+    let changed = 0;
+    for (const row of await tx.select({ id: configVersions.id, json: configVersions.json }).from(configVersions)) {
+      const json = migrateEconomy10a(row.json);
+      if (json === row.json) continue;
+      await tx.update(configVersions).set({ json }).where(eq(configVersions.id, row.id));
+      changed++;
+    }
+    const now = new Date();
+    for (const u of await tx.select({ id: users.id }).from(users)) {
+      const r = await tx
+        .insert(ownedItems)
+        // the old light hull, under its stage 10b id (a forced re-run must not bring the old id back)
+        .values({ userId: u.id, kind: 'hull', itemId: renameHullId('light'), price: 0, createdAt: now })
+        .onConflictDoNothing()
+        .returning({ id: ownedItems.id });
+      changed += r.length;
+    }
+    return changed;
+  },
+};
+
+/**
+ * Stage 10b: hulls light / medium / heavy -> vovkulaka / kharakternyk / velet
+ * (aliases in @tanks/shared `config/legacy-ids.ts`) and four new hulls in
+ * every stored balance version, plus the built-in unlock schedule for 15
+ * items (modification ranks / prices moved); match history (hull +
+ * segments), garages, owned items and modification levels follow.
+ */
+const hulls10b: DataMigration = {
+  id: '0003_hulls_10b',
+  async run(tx) {
+    let changed = 0;
+    for (const row of await tx.select({ id: configVersions.id, json: configVersions.json }).from(configVersions)) {
+      const renamed = migrateConfigJson(row.json) as unknown as Record<string, unknown>;
+      const next = { ...renamed, ...builtInUnlocks(renamed) };
+      if (JSON.stringify(next) === JSON.stringify(row.json)) continue;
+      const json = next as unknown as typeof row.json;
+      await tx.update(configVersions).set({ json }).where(eq(configVersions.id, row.id));
+      changed++;
+    }
+    const players = await tx.select({ id: matchPlayers.id, hullId: matchPlayers.hullId, loadouts: matchPlayers.loadouts }).from(matchPlayers);
+    for (const p of players) {
+      const hullId = renameHullId(p.hullId);
+      let segChanged = false;
+      const loadouts = (p.loadouts ?? []).map((s: SegmentRow) => {
+        const id = renameHullId(s.hullId);
+        if (id === s.hullId) return s;
+        segChanged = true;
+        return { ...s, hullId: id };
+      });
+      if (hullId === p.hullId && !segChanged) continue;
+      await tx.update(matchPlayers).set({ hullId, loadouts }).where(eq(matchPlayers.id, p.id));
+      changed++;
+    }
+    for (const u of await tx.select({ id: users.id, garage: users.garage }).from(users)) {
+      if (!u.garage || typeof u.garage.hullId !== 'string') continue;
+      const hullId = renameHullId(u.garage.hullId);
+      if (hullId === u.garage.hullId) continue;
+      const garage: Garage = { ...u.garage, hullId };
+      await tx.update(users).set({ garage }).where(eq(users.id, u.id));
+      changed++;
+    }
+    // owned hulls and their modification levels; a row already under the new id wins (keeps the higher level)
+    for (const r of await tx.select().from(ownedItems).where(eq(ownedItems.kind, 'hull'))) {
+      const itemId = renameHullId(r.itemId);
+      if (itemId === r.itemId) continue;
+      const [dup] = await tx.select({ id: ownedItems.id }).from(ownedItems).where(and(eq(ownedItems.userId, r.userId), eq(ownedItems.kind, 'hull'), eq(ownedItems.itemId, itemId)));
+      if (dup) await tx.delete(ownedItems).where(eq(ownedItems.id, r.id));
+      else await tx.update(ownedItems).set({ itemId }).where(eq(ownedItems.id, r.id));
+      changed++;
+    }
+    for (const r of await tx.select().from(itemMods).where(eq(itemMods.kind, 'hull'))) {
+      const itemId = renameHullId(r.itemId);
+      if (itemId === r.itemId) continue;
+      const [dup] = await tx.select().from(itemMods).where(and(eq(itemMods.userId, r.userId), eq(itemMods.kind, 'hull'), eq(itemMods.itemId, itemId)));
+      if (dup) {
+        if (r.level > dup.level) await tx.update(itemMods).set({ level: r.level }).where(eq(itemMods.id, dup.id));
+        await tx.delete(itemMods).where(eq(itemMods.id, r.id));
+      } else await tx.update(itemMods).set({ itemId }).where(eq(itemMods.id, r.id));
+      changed++;
+    }
+    return changed;
+  },
+};
+
+/** Stage 12: the three plain paints (Калина, Козацька ніч, Соняшник) get their patterns in every stored balance version. */
+const paintPatterns12: DataMigration = {
+  id: '0004_paint_patterns_12',
+  async run(tx) {
+    let changed = 0;
+    for (const row of await tx.select({ id: configVersions.id, json: configVersions.json }).from(configVersions)) {
+      const json = migratePaintPatterns12(row.json);
+      if (json === row.json) continue;
+      await tx.update(configVersions).set({ json }).where(eq(configVersions.id, row.id));
+      changed++;
+    }
+    return changed;
+  },
+};
+
+/** Stage 12 rework: the paints on borrowed stripy variants (kovyla, burevii, hrim) move to their own patterns. */
+const ownPatterns12: DataMigration = {
+  id: '0005_own_patterns_12',
+  async run(tx) {
+    let changed = 0;
+    for (const row of await tx.select({ id: configVersions.id, json: configVersions.json }).from(configVersions)) {
+      const json = migrateOwnPatterns12(row.json);
+      if (json === row.json) continue;
+      await tx.update(configVersions).set({ json }).where(eq(configVersions.id, row.id));
+      changed++;
+    }
+    return changed;
+  },
+};
+
+/**
+ * Stage 12a: rank rewards. XP stays; the rank follows it under the active
+ * ladder; every account is paid the rewards of the ranks it already holds,
+ * once (users.rank_paid starts at 1, settleRankRewards moves it up).
+ */
+const rankRewards12a: DataMigration = {
+  id: '0006_rank_rewards_12a',
+  async run(tx) {
+    const [active] = await tx.select({ json: configVersions.json }).from(configVersions).where(eq(configVersions.isActive, true)).limit(1);
+    const progression = (active ? withConfigDefaults(active.json) : createDefaultConfig()).progression;
+    const now = new Date();
+    let changed = 0;
+    for (const u of await tx.select({ id: users.id }).from(users)) {
+      if ((await settleRankRewards(tx, u.id, progression, now)).length) changed++;
+    }
+    return changed;
+  },
+};
+
+/**
+ * Stage 14: map format 2. Every stored map version (drafts, published, history)
+ * is upgraded like a format 1 file on parse: outer ring walls -> cliffs,
+ * catalog houses -> procedural houses, new fields with defaults.
+ */
+const maps14: DataMigration = {
+  id: '0007_maps_14',
+  async run(tx) {
+    let changed = 0;
+    for (const row of await tx.select({ id: mapVersions.id, json: mapVersions.json }).from(mapVersions)) {
+      const json = upgradeMapData(row.json);
+      if (json === row.json) continue;
+      await tx.update(mapVersions).set({ json: json as MapData }).where(eq(mapVersions.id, row.id));
+      changed++;
+    }
+    return changed;
+  },
+};
+
+export const DATA_MIGRATIONS: readonly DataMigration[] = [turretRename, economy10a, hulls10b, paintPatterns12, ownPatterns12, rankRewards12a, maps14];
 
 /** Local path of a `file:` database URL; null for memory / remote databases. */
 function dbFile(url: string): string | null {

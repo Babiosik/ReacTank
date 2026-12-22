@@ -134,7 +134,7 @@ describe('absolute turret aim in the sim', () => {
 
   function tankAt(angle: number) {
     const world = createWorld(createDefaultConfig(), parseMap(SMALL, 4));
-    const tank = addTank(world, { team: 0, hullId: 'medium', weaponId: 'kotyhoroshko', spawn: { x: 12, y: 12, angle } });
+    const tank = addTank(world, { team: 0, hullId: 'kharakternyk', weaponId: 'kotyhoroshko', spawn: { x: 12, y: 12, angle } });
     return { world, tank };
   }
 
@@ -163,6 +163,8 @@ describe('absolute turret aim in the sim', () => {
     }
     expect(tank.angle).not.toBeCloseTo(0.5, 1);
     setInput(tank, { ...createInput(), aimTurret: true, aimAngle: 0.3 });
+    // Turn inertia: the hull coasts a few ticks after the steer is released.
+    for (let i = 0; i < 6; i++) stepWorld(world);
     const heading = tank.angle;
     for (let i = 0; i < TICK_RATE; i++) stepWorld(world);
     expect(tank.turretAngle).toBeCloseTo(0.3, 9);
