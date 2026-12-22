@@ -4,6 +4,25 @@ Lobby → battles (team deathmatch, blue vs red: humans and bots on either team,
 each other, online or alone offline) → garage. Maps are data (JSON, drawn in the admin's map editor and published): **sandbox** — 5v5, a plateau with 4 ramps, houses and a water tower
 (the battle map); **arena** — the old practice arena (2 vs 7 plus targets), dev shortcut only (`?map=arena`).
 
+## Screenshots
+
+| | |
+|---|---|
+| ![Battle: blue vs red on the sandbox map](docs/screenshots/game-battle.png) | ![Scoreboard (Tab)](docs/screenshots/game-scores.png) |
+| Battle on the sandbox map (high quality preset, 60 FPS): HUD, team score, kill feed, ally HP bars | Scoreboard: teams, loadouts, K/D, damage, accuracy, streaks |
+
+Admin panel (balance editing with versions and hot reload, match history, stats; demo data from the e2e fixture):
+
+![Admin: balance editor](docs/screenshots/balance.png)
+
+| | |
+|---|---|
+| ![Admin: match history](docs/screenshots/matches.png) | ![Admin: stats](docs/screenshots/stats.png) |
+
+Shared simulation tests (`pnpm test`, vitest):
+
+![Terminal: vitest run](docs/screenshots/terminal-tests.png)
+
 pnpm monorepo:
 
 | Package | What |
